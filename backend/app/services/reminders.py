@@ -1,0 +1,153 @@
+import logging
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.models import Notification, RecurringBill, SavingsContribution, SavingsGoal, User
+from app.services.insights import generate_financial_insights
+
+logger = logging.getLogger(__name__)
+ZERO = Decimal("0.00")
+
+
+def _insert_notification(
+    db: Session,
+    *,
+    user_id: UUID,
+    event_key: str,
+    title: str,
+    message: str,
+    notification_type: str,
+    created_at: datetime,
+) -> bool:
+    if db.scalar(
+        select(Notification.id).where(
+            Notification.user_id == user_id,
+            Notification.event_key == event_key,
+        )
+    ):
+        return False
+    try:
+        with db.begin_nested():
+            db.add(
+                Notification(
+                    user_id=user_id,
+                    event_key=event_key,
+                    title=title[:120],
+                    message=message,
+                    notification_type=notification_type,
+                    created_at=created_at,
+                )
+            )
+            db.flush()
+    except IntegrityError:
+        return False
+    return True
+
+
+def run_reminder_cycle(
+    db: Session,
+    *,
+    today: date | None = None,
+    user_id: UUID | None = None,
+) -> int:
+    cycle_date = today or datetime.now(timezone.utc).date()
+    created_at = datetime.now(timezone.utc)
+    created_count = 0
+
+    user_query = select(User.id)
+    if user_id is not None:
+        user_query = user_query.where(User.id == user_id)
+    for current_user_id in db.scalars(user_query):
+        for insight in generate_financial_insights(
+            db, user_id=current_user_id, today=cycle_date
+        ):
+            if insight.insight_type == "bill_risk":
+                continue
+            created_count += _insert_notification(
+                db,
+                user_id=current_user_id,
+                event_key=f"insight:{insight.id}",
+                title=insight.title,
+                message=insight.description,
+                notification_type=(
+                    "warning" if insight.severity in {"medium", "high"} else "info"
+                ),
+                created_at=created_at,
+            )
+
+        due_bills = db.scalars(
+            select(RecurringBill).where(
+                RecurringBill.user_id == current_user_id,
+                RecurringBill.is_active.is_(True),
+                RecurringBill.due_date <= cycle_date + timedelta(days=3),
+            )
+        )
+        for bill in due_bills:
+            if bill.due_date < cycle_date:
+                event_key = f"bill-overdue:{bill.id}:{bill.due_date.isoformat()}"
+                title = f"{bill.name} is overdue"
+                message = (
+                    f"{bill.currency} {bill.amount:.2f} was due on "
+                    f"{bill.due_date:%b %d, %Y}. Review the bill and update its due date after payment."
+                )
+                notification_type = "warning"
+            else:
+                event_key = f"bill-reminder:{bill.id}:{bill.due_date.isoformat()}"
+                days_until_due = (bill.due_date - cycle_date).days
+                title = f"{bill.name} is due soon"
+                message = (
+                    f"{bill.currency} {bill.amount:.2f} is due "
+                    f"{'today' if days_until_due == 0 else f'in {days_until_due} day(s)' }."
+                )
+                notification_type = "info"
+            created_count += _insert_notification(
+                db,
+                user_id=current_user_id,
+                event_key=event_key,
+                title=title,
+                message=message,
+                notification_type=notification_type,
+                created_at=created_at,
+            )
+
+        goals = db.scalars(
+            select(SavingsGoal).where(SavingsGoal.user_id == current_user_id)
+        )
+        for goal in goals:
+            saved = Decimal(
+                db.scalar(
+                    select(func.coalesce(func.sum(SavingsContribution.amount), 0)).where(
+                        SavingsContribution.user_id == current_user_id,
+                        SavingsContribution.goal_id == goal.id,
+                    )
+                )
+                or ZERO
+            )
+            if goal.target_amount <= ZERO:
+                continue
+            progress = saved / goal.target_amount
+            for milestone in (Decimal("0.25"), Decimal("0.50"), Decimal("0.75"), Decimal("1.00")):
+                if progress < milestone:
+                    continue
+                percentage = int(milestone * 100)
+                created_count += _insert_notification(
+                    db,
+                    user_id=current_user_id,
+                    event_key=f"goal-milestone:{goal.id}:{percentage}",
+                    title=f"{goal.name} reached {percentage}% of its target",
+                    message=(
+                        f"You have saved {goal.currency} {saved:.2f} toward "
+                        f"your {goal.currency} {goal.target_amount:.2f} goal."
+                    ),
+                    notification_type="success",
+                    created_at=created_at,
+                )
+
+    db.commit()
+    logger.info("Reminder cycle created %s notifications", created_count)
+    return created_count
