@@ -133,7 +133,7 @@ function App() {
 
   if (sessionLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f7f8f6]">
+      <div className="flex min-h-screen items-center justify-center bg-[#f8f7f4]">
         <div className="w-full max-w-md rounded-2xl border border-[#e7e9e4] bg-white">
           <LoadingState label="Checking your secure session" rows={3} />
         </div>
@@ -197,7 +197,7 @@ function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f7f8f6] text-[#263830]">
+    <div className="min-h-screen bg-[#f8f7f4] text-[#263830]">
       <a
         href="#main-content"
         className="sr-only z-[60] rounded-lg bg-white px-4 py-2 text-sm text-[#16845b] focus:not-sr-only focus:fixed focus:left-4 focus:top-4"

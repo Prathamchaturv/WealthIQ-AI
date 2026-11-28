@@ -16,7 +16,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    database_url: str
+    database_url: str = f"sqlite:///{(PROJECT_ROOT / 'wealthiq.db').as_posix()}"
     jwt_secret_key: SecretStr
     access_token_expire_minutes: int = 30
     auth_cookie_name: str = "wealthiq_access"

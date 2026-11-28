@@ -109,7 +109,7 @@ def _owned_category(
         raise _not_found("Category")
     if category.category_type not in (direction, "both"):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Category must be an {direction} category.",
         )
     return category
@@ -154,7 +154,7 @@ def _transaction_from_payload(
     account = _owned_account(db, user_id=user_id, account_id=payload.account_id)
     if not account.is_active:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Transactions cannot be added to an inactive account.",
         )
     if payload.category_id is not None:
@@ -424,7 +424,7 @@ def list_transactions(
 ) -> TransactionPageResponse:
     if date_from and date_to and date_from > date_to:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="The start date must be on or before the end date.",
         )
 
@@ -581,13 +581,13 @@ def update_transaction(
     account_id = changes.get("account_id", transaction.financial_account_id)
     if account_id is None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="A transaction must belong to an account.",
         )
     account = _owned_account(db, user_id=current_user.id, account_id=account_id)
     if not account.is_active:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Transactions cannot be assigned to an inactive account.",
         )
     direction = changes.get("direction", transaction.direction)
@@ -738,7 +738,7 @@ def _load_csv(content: bytes):
         return read_csv_document(content)
     except CSVInputError as error:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(error),
         ) from None
 
@@ -754,7 +754,7 @@ def inspect_csv(
     del current_user
     if file.filename and not file.filename.casefold().endswith(".csv"):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Upload a .csv file.",
         )
     document = _load_csv(_read_upload(file))
@@ -816,7 +816,7 @@ def _validate_csv_for_user(
         )
     except CSVInputError as error:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(error),
         ) from None
     try:
@@ -826,13 +826,13 @@ def _validate_csv_for_user(
         account = _owned_account(db, user_id=user_id, account_id=mapping.account_id)
         if not account.is_active:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="CSV transactions cannot be imported into an inactive account.",
             )
         document = session.document
         if document is None:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="The CSV import session expired before it could be read.",
             )
         parsed_rows = (
@@ -843,7 +843,7 @@ def _validate_csv_for_user(
         invalid_rows = list(session.invalid_rows)
     except CSVInputError as error:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(error),
         ) from None
     finally:
@@ -947,7 +947,7 @@ def _get_or_create_import_category(
     if category is not None:
         if category.category_type not in (direction, "both"):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Category '{name}' is not an {direction} category.",
             )
         return category
@@ -1054,23 +1054,23 @@ def get_dashboard_summary(
 ) -> DashboardSummary:
     if date_from and date_to and date_from > date_to:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="The start date must be on or before the end date.",
         )
     if (date_from is None) != (date_to is None):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Provide both date_from and date_to.",
         )
     if date_from and date_to:
         if (date_to - date_from).days > 730:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="The dashboard date range cannot exceed 730 days.",
             )
         if date_to > datetime.now(timezone.utc).date():
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="The dashboard end date cannot be in the future.",
             )
     summary = dashboard_summary(
@@ -1082,7 +1082,7 @@ def get_dashboard_summary(
     )
     if currency is not None and currency not in summary.currencies:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="This currency is not present in your financial data.",
         )
     return summary

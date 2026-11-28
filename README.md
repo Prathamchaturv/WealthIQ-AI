@@ -1,9 +1,9 @@
 # WealthIQ AI
 
 WealthIQ AI is a personal finance management and predictive budgeting project.
-The application includes a responsive finance dashboard, PostgreSQL data model,
-database migrations, account registration and authentication, and user-owned
-account and transaction management.
+The application includes a responsive finance dashboard, a local SQLite
+database with migrations, account registration and authentication, and
+user-owned account and transaction management.
 
 Dashboard balances and cash-flow totals are calculated from the signed-in
 user's recorded account and transaction data. Optional demo data is inserted
@@ -40,8 +40,8 @@ processor, or source of financial advice.
 - **Frontend:** React, Vite, TypeScript, Tailwind CSS, Lucide React, and
   Recharts.
 - **Backend:** Python, FastAPI, Pydantic, SQLAlchemy, and Alembic.
-- **Database:** PostgreSQL for local application use; SQLite is used by the
-  isolated backend test suite.
+- **Database:** SQLite in the project-root `wealthiq.db` file. No database
+  server is required.
 - **Authentication:** Argon2 password hashing and short-lived JWTs in
   HttpOnly cookies.
 - **Categorization and forecasting:** scikit-learn with deterministic rules
@@ -59,28 +59,13 @@ database.
 - Windows 10 or 11
 - Node.js 20.19+ or 22.12+
 - Python 3.10+
-- PostgreSQL 15+
-
-## Install PostgreSQL and create the database
-
-Install PostgreSQL for Windows using the official installer. In pgAdmin's
-Query Tool or SQL Shell (`psql`), connect as a PostgreSQL administrator and
-create a local application role and database:
-
-```sql
-CREATE ROLE wealthiq_app WITH LOGIN PASSWORD 'choose-a-local-password';
-CREATE DATABASE wealthiq OWNER wealthiq_app;
-```
-
-Use a URL-encoded password if it contains characters reserved in a connection
-URL, such as `@`, `/`, `:`, or `#`.
 
 ## Configure environment variables
 
 From the project root (`D:\Projects\WealthIQ`), create a private `.env` file:
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
 Generate a signing secret:
@@ -91,7 +76,8 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 Edit `.env` and set:
 
-- `DATABASE_URL` to the PostgreSQL role, password, host, port, and database.
+- `DATABASE_URL` to the local SQLite file. The example uses
+  `sqlite:///./wealthiq.db`; the database is created on backend startup.
 - `JWT_SECRET_KEY` to the generated value. The placeholder in `.env.example`
   is intentionally rejected by the backend.
 - `VITE_API_BASE_URL` to `http://localhost:8000`.
@@ -120,18 +106,23 @@ py -m venv backend\.venv
 .\backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 ```
 
-## Apply database migrations
+## Database initialization
 
-With PostgreSQL running and `.env` configured, run from the project root:
+The backend automatically runs the Alembic migrations when it starts with a
+file-backed SQLite URL. A fresh install creates `wealthiq.db` and its tables;
+no separate database server or manual migration command is needed. To apply
+migrations explicitly before starting the backend, run from the project root:
 
 ```powershell
 .\backend\.venv\Scripts\python.exe -m alembic -c backend\alembic.ini upgrade head
 ```
 
-The migrations create the user and financial data tables and add transaction
-import metadata. Each financial record is owned by a user; composite foreign
-keys also prevent cross-user references between accounts, categories,
-transactions, budgets, bills, and savings contributions.
+Migrations retain the existing account, transaction, and planning models. If
+you have an older PostgreSQL database or PostgreSQL configuration, it is left
+untouched: WealthIQ does not drop it or automatically copy its data. Back up
+your existing `.env` and any important PostgreSQL data, then set
+`DATABASE_URL=sqlite:///./wealthiq.db` to use the new local database. Data
+transfer from PostgreSQL is a separate, deliberate export/import process.
 
 ## Run the application
 
@@ -210,8 +201,8 @@ in local storage. Signing out invalidates the account's existing tokens.
 
 ## Demo walkthrough
 
-1. Start PostgreSQL, apply migrations, then start the backend and frontend as
-   described above.
+1. Start the backend and frontend as described above; the SQLite database and
+   schema are initialized automatically.
 2. Register a demo user from the sign-in page; there are no shared demo
    credentials.
 3. Open **Accounts** and choose **Load demo workspace**. This explicitly adds
@@ -261,8 +252,8 @@ Phase 4 adds these authenticated endpoints:
   ranges. Account balance remains the current ledger balance.
 
 All planning and categorization data is scoped to the authenticated user.
-Apply the Phase 4 Alembic migration with the same `upgrade head` command above
-before starting the updated backend.
+The backend applies this and subsequent schema migrations automatically at
+startup; the explicit `upgrade head` command above is also available.
 
 ## Predictive cash-flow forecasts
 
@@ -300,10 +291,10 @@ immediately at startup and then at the configured interval:
 
 Reminder event keys are persisted with a unique per-user constraint, so
 restarting the API or running multiple workers will not create duplicate
-notifications for the same bill due date, goal milestone, or insight. Apply
-the new Alembic migration with the `upgrade head` command above before
-starting the updated backend. The Insights page and top-bar bell load live
-API data; no sample insights or reminder values are displayed.
+notifications for the same bill due date, goal milestone, or insight. The
+backend applies the notification migration automatically on SQLite startup.
+The Insights page and top-bar bell load live API data; no sample insights or
+reminder values are displayed.
 
 ## Financial data providers
 
@@ -325,8 +316,8 @@ institution support before adding a real adapter:
 - [Plaid product coverage by country](https://support.plaid.com/hc/en-us/articles/27895826947735-What-Plaid-products-are-supported-in-each-country-and-region)
 - [Salt Edge Account Information coverage for India](https://www.saltedge.com/products/account_information/coverage/in)
 
-The current provider schema and transaction identity are applied by the same
-Alembic `upgrade head` command above.
+The current provider schema and transaction identity are applied by the
+automatic SQLite startup migrations.
 
 ## Checks
 

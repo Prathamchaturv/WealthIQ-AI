@@ -392,6 +392,7 @@ def dashboard_summary(
                 RecurringBill.user_id == user_id,
                 RecurringBill.currency == selected_currency,
                 RecurringBill.is_active.is_(True),
+                RecurringBill.due_date >= today,
                 RecurringBill.due_date <= today + timedelta(days=30),
             )
             .order_by(RecurringBill.due_date.asc())

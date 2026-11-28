@@ -2,9 +2,13 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.engine import make_url
 
 from app.api.routers.auth import router as auth_router
 from app.api.routers.finance import router as finance_router
@@ -19,6 +23,20 @@ from app.services.reminders import run_reminder_cycle
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
+
+
+def _migrate_local_database() -> None:
+    database_url = make_url(settings.database_url)
+    if database_url.get_backend_name() != "sqlite" or database_url.database in {
+        None,
+        "",
+        ":memory:",
+    }:
+        return
+
+    backend_root = Path(__file__).resolve().parents[1]
+    migration_config = Config(str(backend_root / "alembic.ini"))
+    command.upgrade(migration_config, "head")
 
 
 def _run_reminder_cycle() -> None:
@@ -37,6 +55,7 @@ async def _reminder_scheduler() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    await asyncio.to_thread(_migrate_local_database)
     scheduler_task = (
         asyncio.create_task(_reminder_scheduler())
         if settings.reminder_scheduler_enabled

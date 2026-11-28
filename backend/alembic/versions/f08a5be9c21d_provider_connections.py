@@ -61,7 +61,6 @@ def upgrade() -> None:
         ["user_id", "provider_id"],
         unique=True,
         sqlite_where=sa.text("status IN ('pending', 'active')"),
-        postgresql_where=sa.text("status IN ('pending', 'active')"),
     )
     with op.batch_alter_table("financial_accounts") as batch_op:
         batch_op.add_column(sa.Column("provider_connection_id", sa.Uuid(as_uuid=True)))

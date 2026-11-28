@@ -1,7 +1,17 @@
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import Settings
+from app.core.config import PROJECT_ROOT, Settings
+
+
+def test_settings_default_to_project_local_sqlite(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    settings = Settings(
+        _env_file=None,
+        jwt_secret_key="test-only-secret-key-that-is-at-least-32-characters",
+    )
+
+    assert settings.database_url == f"sqlite:///{(PROJECT_ROOT / 'wealthiq.db').as_posix()}"
 
 
 def test_settings_rejects_placeholder_jwt_secret_from_env_example() -> None:

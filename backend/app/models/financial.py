@@ -51,7 +51,6 @@ class ProviderConnection(Base):
             "provider_id",
             unique=True,
             sqlite_where=text("status IN ('pending', 'active')"),
-            postgresql_where=text("status IN ('pending', 'active')"),
         ),
     )
 
@@ -171,13 +170,13 @@ class Transaction(Base):
         CheckConstraint("direction IN ('income', 'expense')", name="ck_transactions_direction"),
         Index("ix_transactions_user_occurred_at", "user_id", "occurred_at"),
         Index("uq_transactions_user_fingerprint", "user_id", "fingerprint", unique=True),
-            Index(
-                "uq_transactions_user_account_provider_id",
-                "user_id",
-                "financial_account_id",
-                "provider_transaction_id",
-                unique=True,
-            ),
+        Index(
+            "uq_transactions_user_account_provider_id",
+            "user_id",
+            "financial_account_id",
+            "provider_transaction_id",
+            unique=True,
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)

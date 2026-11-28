@@ -6,6 +6,7 @@ type StatCardProps = {
   value: string
   comparison: string
   trend: 'positive' | 'negative' | 'neutral'
+  valueTone?: 'default' | 'positive' | 'negative'
   direction?: 'up' | 'down'
   icon: LucideIcon
   iconTone: 'green' | 'coral' | 'navy' | 'amber'
@@ -23,6 +24,7 @@ export function StatCard({
   value,
   comparison,
   trend,
+  valueTone = 'default',
   direction = 'up',
   icon: Icon,
   iconTone,
@@ -35,6 +37,12 @@ export function StatCard({
       : trend === 'negative'
         ? 'text-[#ce6659]'
         : 'text-[#16845b]'
+  const valueColor =
+    valueTone === 'positive'
+      ? 'text-[#16845b]'
+      : valueTone === 'negative'
+        ? 'text-[#c76659]'
+        : 'text-[#172a25]'
 
   return (
     <article className="rounded-2xl border border-[#e7e9e4] bg-white p-5 shadow-[0_1px_2px_rgba(27,39,35,0.03)]">
@@ -46,7 +54,7 @@ export function StatCard({
           <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
         </span>
       </div>
-      <p className="mt-4 text-[25px] font-semibold tracking-[-0.04em] text-[#172a25] sm:text-[27px]">
+      <p className={`mt-4 break-words text-[25px] font-semibold tracking-[-0.04em] sm:text-[27px] ${valueColor}`}>
         {value}
       </p>
       <div className="mt-2 flex min-h-5 items-center gap-1.5 text-xs">

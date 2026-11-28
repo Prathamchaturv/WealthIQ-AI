@@ -252,7 +252,7 @@ export function OverviewPage({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-[13px] text-slate-500">
-            Good morning, <span className="font-semibold text-[#33463b]">{firstName}</span>
+            Welcome back, <span className="font-semibold text-[#33463b]">{firstName}</span>
           </p>
           <p className="mt-1 text-[11px] text-slate-400">
             Your financial snapshot · {summary.period_label}.
@@ -303,17 +303,23 @@ export function OverviewPage({
       )}
 
       <section
-        aria-label="Monthly financial summary"
+        aria-label="Financial summary"
         className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
       >
-        <StatCard
-          label="Total balance"
-          value={formatCurrency(Number(summary.total_balance), summary.currency)}
-          comparison="Across your active accounts"
-          trend="neutral"
-          icon={Wallet}
-          iconTone="green"
-        />
+        <article className="flex min-h-[148px] flex-col justify-between rounded-2xl border border-[#203746] bg-[#203746] p-5 text-white shadow-[0_8px_24px_rgba(32,55,70,0.12)]">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-white/65">Net balance</p>
+              <p className="mt-1 text-[10px] text-white/50">Across your active {summary.currency} accounts</p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-[#a6d7b6]">
+              <Wallet size={18} strokeWidth={1.8} aria-hidden="true" />
+            </span>
+          </div>
+          <p className="mt-4 break-words text-[25px] font-semibold tracking-[-0.04em] sm:text-[27px]">
+            {formatCurrency(Number(summary.total_balance), summary.currency)}
+          </p>
+        </article>
         <StatCard
           label={range === 'this-month' ? 'Monthly income' : 'Income in period'}
           value={formatCurrency(totalIncome, summary.currency)}
@@ -321,6 +327,7 @@ export function OverviewPage({
           trend="neutral"
           icon={Banknote}
           iconTone="green"
+          valueTone="positive"
         />
         <StatCard
           label={range === 'this-month' ? 'Monthly expenses' : 'Expenses in period'}
@@ -329,14 +336,16 @@ export function OverviewPage({
           trend="neutral"
           icon={CreditCard}
           iconTone="coral"
+          valueTone="negative"
         />
         <StatCard
-          label={range === 'this-month' ? 'Savings this month' : 'Savings in period'}
-          value={formatCurrency(savings, summary.currency)}
-          comparison={`${Number(summary.savings_rate).toLocaleString('en-IN')}% savings rate`}
-          trend="neutral"
+          label="Savings rate"
+          value={`${Number(summary.savings_rate).toLocaleString('en-IN')}%`}
+          comparison={`${formatCurrency(savings, summary.currency)} saved in this period`}
+          trend={savings < 0 ? 'negative' : 'neutral'}
           icon={PiggyBank}
           iconTone="amber"
+          valueTone={savings < 0 ? 'negative' : 'positive'}
         />
       </section>
 

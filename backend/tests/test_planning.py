@@ -372,6 +372,18 @@ def test_dashboard_range_includes_persisted_planning_data(client: TestClient) ->
         headers={"Origin": FRONTEND_ORIGIN},
     )
     assert bill.status_code == 201
+    overdue_bill = client.post(
+        "/api/recurring-bills",
+        json={
+            "name": "Past due bill",
+            "amount": "300",
+            "currency": "INR",
+            "frequency": "monthly",
+            "due_date": (date.today() - timedelta(days=2)).isoformat(),
+        },
+        headers={"Origin": FRONTEND_ORIGIN},
+    )
+    assert overdue_bill.status_code == 201
 
     query = f"?date_from={(now - timedelta(days=5)).date().isoformat()}&date_to={now.date().isoformat()}"
     summary = client.get(f"/api/dashboard/summary{query}")
@@ -382,6 +394,6 @@ def test_dashboard_range_includes_persisted_planning_data(client: TestClient) ->
     assert len(data["cash_flow"]) == 1
     assert data["budget_progress"][0]["category"] == "Groceries"
     assert data["budget_progress"][0]["warning_level"] == "normal"
-    assert data["upcoming_bills"][0]["name"] == "Internet"
-    assert Decimal(data["monthly_recurring_total"]) == Decimal("800.00")
+    assert [bill["name"] for bill in data["upcoming_bills"]] == ["Internet"]
+    assert Decimal(data["monthly_recurring_total"]) == Decimal("1100.00")
     assert data["savings_goals"][0]["name"] == "Trip"

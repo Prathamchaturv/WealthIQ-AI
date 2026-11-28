@@ -75,7 +75,7 @@ def _owned_category(
         raise _not_found("Category")
     if category.category_type not in (category_type, "both"):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Category must be a {category_type} category.",
         )
     return category
@@ -582,7 +582,7 @@ def update_savings_goal(
         )
         if changes["target_amount"] < Decimal(current_amount or ZERO):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Target amount cannot be lower than current contributions.",
             )
     for field, value in changes.items():
