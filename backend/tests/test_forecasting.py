@@ -1,4 +1,4 @@
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
@@ -136,9 +136,9 @@ def test_normal_history_uses_weekday_and_monthly_statistical_baselines(
     register(client, "forecast-normal@example.com")
     account = create_account(client)
     user_id = UUID(client.get("/api/auth/me").json()["id"])
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
     transactions: list[Transaction] = []
-    for offset in range(210):
+    for offset in range(220):
         occurred_date = today - timedelta(days=offset)
         occurred_at = datetime.combine(
             occurred_date, time(hour=8), tzinfo=timezone.utc

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
@@ -519,6 +519,20 @@ def test_demo_data_is_explicit_idempotent_and_user_scoped(client: TestClient) ->
     }
 
 
+def test_demo_data_reuses_existing_default_categories(client: TestClient) -> None:
+    register(client, "finance-demo-categories@example.com")
+    categories = client.get("/api/categories")
+    assert categories.status_code == 200
+
+    seeded = client.post("/api/demo-data", headers={"Origin": FRONTEND_ORIGIN})
+    assert seeded.status_code == 201, seeded.text
+
+    category_names = [
+        category["name"] for category in client.get("/api/categories").json()
+    ]
+    assert len(category_names) == len(set(category_names))
+
+
 def test_dashboard_calculations_use_transactions(client: TestClient) -> None:
     register(client, "finance-dashboard@example.com")
     account = create_account(client)
@@ -554,3 +568,28 @@ def test_dashboard_calculations_use_transactions(client: TestClient) -> None:
     assert Decimal(body["monthly_expenses"]) == Decimal("50.00")
     assert Decimal(body["savings_rate"]) == Decimal("75.00")
     assert body["recent_transactions"][0]["description"] == "Current expense"
+
+
+def test_dashboard_date_to_allows_one_day_ahead_but_rejects_two(
+    client: TestClient,
+) -> None:
+    register(client, "finance-dashboard-date-boundary@example.com")
+    today = datetime.now(timezone.utc).date()
+
+    accepted = client.get(
+        "/api/dashboard/summary",
+        params={
+            "date_from": today.isoformat(),
+            "date_to": (today + timedelta(days=1)).isoformat(),
+        },
+    )
+    rejected = client.get(
+        "/api/dashboard/summary",
+        params={
+            "date_from": today.isoformat(),
+            "date_to": (today + timedelta(days=2)).isoformat(),
+        },
+    )
+
+    assert accepted.status_code == 200, accepted.text
+    assert rejected.status_code == 422

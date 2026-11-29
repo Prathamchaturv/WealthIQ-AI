@@ -1068,7 +1068,7 @@ def get_dashboard_summary(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="The dashboard date range cannot exceed 730 days.",
             )
-        if date_to > datetime.now(timezone.utc).date():
+        if date_to > datetime.now(timezone.utc).date() + timedelta(days=1):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="The dashboard end date cannot be in the future.",
@@ -1251,21 +1251,28 @@ def load_demo_data(
             },
         ]
     )
+    existing_categories = {
+        category.name: category
+        for category in db.scalars(
+            select(UserCategory).where(UserCategory.user_id == current_user.id)
+        )
+    }
     categories: dict[tuple[str, str], UserCategory] = {}
     for transaction_data in transactions:
         category_name = str(transaction_data.pop("category_name"))
         direction = str(transaction_data["direction"])
         key = (category_name, direction)
-        category = categories.get(key)
+        category = existing_categories.get(category_name)
         if category is None:
             category = UserCategory(
                 user_id=current_user.id,
                 name=category_name,
                 category_type=direction,
             )
-            categories[key] = category
+            existing_categories[category_name] = category
             db.add(category)
             db.flush()
+        categories[key] = category
         transaction_data["category_id"] = category.id
         transaction_data["user_id"] = current_user.id
         transaction_data["financial_account_id"] = transaction_data.pop("account_id")
