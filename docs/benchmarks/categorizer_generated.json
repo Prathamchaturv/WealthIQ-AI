@@ -1,0 +1,387 @@
+{
+  "data": "generated (synthetic) - not real transactions",
+  "generated_at": "2026-12-18T17:56:07+00:00",
+  "seed": 11,
+  "review_threshold": "0.55",
+  "training_rows": 10372,
+  "held_out": {
+    "merchants": 82,
+    "merchants_in_training": 331,
+    "shop_name_prefixes": 27,
+    "first_names": 68,
+    "surnames": 39
+  },
+  "segments": {
+    "known_merchants": {
+      "rows": 993,
+      "new_accuracy_all_rows": 0.9799,
+      "auto_categorized_share": 0.9778,
+      "sent_to_review_share": 0.0222,
+      "new_accuracy_auto_categorized": 0.9969,
+      "model_only_accuracy": 0.9809,
+      "old_method_accuracy": 0.143,
+      "old_method_fell_back_to_other_share": 0.8338,
+      "decided_by": {
+        "dictionary": 944,
+        "model": 44,
+        "keyword": 2,
+        "local_shop": 2,
+        "fallback": 1
+      },
+      "threshold_sweep": [
+        {
+          "threshold": "0.40",
+          "auto_categorized_share": 0.9909,
+          "accuracy_when_auto": 0.9868
+        },
+        {
+          "threshold": "0.55",
+          "auto_categorized_share": 0.9778,
+          "accuracy_when_auto": 0.9969
+        },
+        {
+          "threshold": "0.70",
+          "auto_categorized_share": 0.9778,
+          "accuracy_when_auto": 0.9969
+        },
+        {
+          "threshold": "0.85",
+          "auto_categorized_share": 0.9698,
+          "accuracy_when_auto": 0.9979
+        }
+      ],
+      "top_errors": [
+        {
+          "expected": "Entertainment",
+          "predicted": "Friends & Family",
+          "count": 3
+        },
+        {
+          "expected": "Transfers",
+          "predicted": "Friends & Family",
+          "count": 2
+        },
+        {
+          "expected": "Transportation",
+          "predicted": "Friends & Family",
+          "count": 2
+        },
+        {
+          "expected": "Transfers",
+          "predicted": "Other",
+          "count": 1
+        },
+        {
+          "expected": "Entertainment",
+          "predicted": "Food & Dining",
+          "count": 1
+        },
+        {
+          "expected": "Entertainment",
+          "predicted": "Healthcare",
+          "count": 1
+        },
+        {
+          "expected": "Entertainment",
+          "predicted": "Transportation",
+          "count": 1
+        },
+        {
+          "expected": "Food & Dining",
+          "predicted": "Friends & Family",
+          "count": 1
+        }
+      ]
+    },
+    "unseen_big_brands": {
+      "rows": 820,
+      "new_accuracy_all_rows": 0.4817,
+      "auto_categorized_share": 0.4951,
+      "sent_to_review_share": 0.5049,
+      "new_accuracy_auto_categorized": 0.7143,
+      "model_only_accuracy": 0.4817,
+      "old_method_accuracy": 0.1671,
+      "old_method_fell_back_to_other_share": 0.8049,
+      "decided_by": {
+        "model": 660,
+        "keyword": 64,
+        "local_shop": 61,
+        "dictionary": 23,
+        "person_rule": 7,
+        "fallback": 5
+      },
+      "threshold_sweep": [
+        {
+          "threshold": "0.40",
+          "auto_categorized_share": 0.65,
+          "accuracy_when_auto": 0.6323
+        },
+        {
+          "threshold": "0.55",
+          "auto_categorized_share": 0.4951,
+          "accuracy_when_auto": 0.7143
+        },
+        {
+          "threshold": "0.70",
+          "auto_categorized_share": 0.3866,
+          "accuracy_when_auto": 0.7445
+        },
+        {
+          "threshold": "0.85",
+          "auto_categorized_share": 0.2305,
+          "accuracy_when_auto": 0.7831
+        }
+      ],
+      "top_errors": [
+        {
+          "expected": "Transportation",
+          "predicted": "Groceries",
+          "count": 20
+        },
+        {
+          "expected": "Shopping",
+          "predicted": "Friends & Family",
+          "count": 19
+        },
+        {
+          "expected": "Education",
+          "predicted": "Friends & Family",
+          "count": 18
+        },
+        {
+          "expected": "Travel",
+          "predicted": "Shopping",
+          "count": 15
+        },
+        {
+          "expected": "Food & Dining",
+          "predicted": "Entertainment",
+          "count": 14
+        },
+        {
+          "expected": "Shopping",
+          "predicted": "Transfers",
+          "count": 13
+        },
+        {
+          "expected": "Shopping",
+          "predicted": "Subscriptions",
+          "count": 13
+        },
+        {
+          "expected": "Groceries",
+          "predicted": "Transportation",
+          "count": 11
+        }
+      ]
+    },
+    "unseen_local_shops": {
+      "rows": 1500,
+      "new_accuracy_all_rows": 0.9607,
+      "auto_categorized_share": 0.968,
+      "sent_to_review_share": 0.032,
+      "new_accuracy_auto_categorized": 0.9855,
+      "model_only_accuracy": 0.952,
+      "old_method_accuracy": 0.1153,
+      "old_method_fell_back_to_other_share": 0.882,
+      "decided_by": {
+        "local_shop": 1407,
+        "model": 91,
+        "person_rule": 1,
+        "dictionary": 1
+      },
+      "threshold_sweep": [
+        {
+          "threshold": "0.40",
+          "auto_categorized_share": 0.9827,
+          "accuracy_when_auto": 0.9749
+        },
+        {
+          "threshold": "0.55",
+          "auto_categorized_share": 0.968,
+          "accuracy_when_auto": 0.9855
+        },
+        {
+          "threshold": "0.70",
+          "auto_categorized_share": 0.9573,
+          "accuracy_when_auto": 0.9916
+        },
+        {
+          "threshold": "0.85",
+          "auto_categorized_share": 0.0113,
+          "accuracy_when_auto": 0.7059
+        }
+      ],
+      "top_errors": [
+        {
+          "expected": "Groceries",
+          "predicted": "Friends & Family",
+          "count": 6
+        },
+        {
+          "expected": "Entertainment",
+          "predicted": "Shopping",
+          "count": 5
+        },
+        {
+          "expected": "Travel",
+          "predicted": "Friends & Family",
+          "count": 4
+        },
+        {
+          "expected": "Food & Dining",
+          "predicted": "Friends & Family",
+          "count": 4
+        },
+        {
+          "expected": "Healthcare",
+          "predicted": "Friends & Family",
+          "count": 4
+        },
+        {
+          "expected": "Transportation",
+          "predicted": "Food & Dining",
+          "count": 3
+        },
+        {
+          "expected": "Shopping",
+          "predicted": "Friends & Family",
+          "count": 3
+        },
+        {
+          "expected": "Travel",
+          "predicted": "Shopping",
+          "count": 3
+        }
+      ]
+    },
+    "unseen_people": {
+      "rows": 1500,
+      "new_accuracy_all_rows": 0.9713,
+      "auto_categorized_share": 0.954,
+      "sent_to_review_share": 0.046,
+      "new_accuracy_auto_categorized": 0.986,
+      "model_only_accuracy": 0.9747,
+      "old_method_accuracy": 0.2333,
+      "old_method_fell_back_to_other_share": 0.734,
+      "decided_by": {
+        "model": 1478,
+        "person_rule": 14,
+        "local_shop": 8
+      },
+      "threshold_sweep": [
+        {
+          "threshold": "0.40",
+          "auto_categorized_share": 0.976,
+          "accuracy_when_auto": 0.9809
+        },
+        {
+          "threshold": "0.55",
+          "auto_categorized_share": 0.954,
+          "accuracy_when_auto": 0.986
+        },
+        {
+          "threshold": "0.70",
+          "auto_categorized_share": 0.9227,
+          "accuracy_when_auto": 0.9913
+        },
+        {
+          "threshold": "0.85",
+          "auto_categorized_share": 0.8553,
+          "accuracy_when_auto": 0.9984
+        }
+      ],
+      "top_errors": [
+        {
+          "expected": "Friends & Family",
+          "predicted": "Food & Dining",
+          "count": 14
+        },
+        {
+          "expected": "Friends & Family",
+          "predicted": "Shopping",
+          "count": 8
+        },
+        {
+          "expected": "Housing",
+          "predicted": "Friends & Family",
+          "count": 4
+        },
+        {
+          "expected": "Housing",
+          "predicted": "Food & Dining",
+          "count": 4
+        },
+        {
+          "expected": "Friends & Family",
+          "predicted": "Groceries",
+          "count": 3
+        },
+        {
+          "expected": "Friends & Family",
+          "predicted": "Education",
+          "count": 2
+        },
+        {
+          "expected": "Housing",
+          "predicted": "Groceries",
+          "count": 2
+        },
+        {
+          "expected": "Education",
+          "predicted": "Groceries",
+          "count": 2
+        }
+      ]
+    },
+    "other": {
+      "rows": 500,
+      "new_accuracy_all_rows": 0.988,
+      "auto_categorized_share": 1.0,
+      "sent_to_review_share": 0.0,
+      "new_accuracy_auto_categorized": 0.988,
+      "model_only_accuracy": 0.99,
+      "old_method_accuracy": 0.644,
+      "old_method_fell_back_to_other_share": 0.748,
+      "decided_by": {
+        "keyword": 488,
+        "model": 12
+      },
+      "threshold_sweep": [
+        {
+          "threshold": "0.40",
+          "auto_categorized_share": 1.0,
+          "accuracy_when_auto": 0.988
+        },
+        {
+          "threshold": "0.55",
+          "auto_categorized_share": 1.0,
+          "accuracy_when_auto": 0.988
+        },
+        {
+          "threshold": "0.70",
+          "auto_categorized_share": 0.988,
+          "accuracy_when_auto": 0.9939
+        },
+        {
+          "threshold": "0.85",
+          "auto_categorized_share": 0.978,
+          "accuracy_when_auto": 0.998
+        }
+      ],
+      "top_errors": [
+        {
+          "expected": "Freelance Income",
+          "predicted": "Salary",
+          "count": 4
+        },
+        {
+          "expected": "Salary",
+          "predicted": "Freelance Income",
+          "count": 2
+        }
+      ]
+    }
+  },
+  "caveat": "Test narrations come from the same generator and templates as the training data. Treat these numbers as an upper bound; only labelled real statements show real accuracy."
+}

@@ -16,20 +16,23 @@ export function formatCurrency(amount: number, currency = 'INR'): string {
   return getCurrencyFormatter(currency).format(amount)
 }
 
+const compactFormatters = new Map<string, Intl.NumberFormat>()
+
+// Compact amounts such as 1.5L or 12K, with the currency symbol supplied by Intl
+// for whichever currency the account uses.
 export function formatCompactCurrency(amount: number, currency = 'INR'): string {
-  if (currency !== 'INR') {
-    if (amount >= 100000) return `${currency} ${(amount / 100000).toFixed(1)}L`
-    if (amount >= 1000) return `${currency} ${(amount / 1000).toFixed(0)}k`
-    return formatCurrency(amount, currency)
+  let formatter = compactFormatters.get(currency)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency,
+      notation: 'compact',
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 1,
+    })
+    compactFormatters.set(currency, formatter)
   }
-  if (amount >= 100000) {
-    const lakhs = amount / 100000
-    return `₹${Number.isInteger(lakhs) ? lakhs : lakhs.toFixed(1)}L`
-  }
-  if (amount >= 1000) {
-    return `₹${(amount / 1000).toFixed(0)}k`
-  }
-  return formatCurrency(amount)
+  return formatter.format(amount)
 }
 
 export function getProgressPercent(saved: number, target: number): number {

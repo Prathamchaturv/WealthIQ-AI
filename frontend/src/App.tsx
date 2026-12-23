@@ -5,11 +5,24 @@ import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
 import { OverviewPage } from './pages/OverviewPage'
 import { ApiError, getCurrentUser, logout } from './lib/auth'
+import { getReviewQueue } from './lib/finance'
+import type { ReviewMode } from './pages/ReviewPage'
+import { isPageId, pageFromUrl } from './lib/pwa'
 import type { AuthUser, PageId } from './types'
 
 const TransactionsPage = lazy(() =>
   import('./pages/TransactionsPage').then((module) => ({
     default: module.TransactionsPage,
+  })),
+)
+const ReviewPage = lazy(() =>
+  import('./pages/ReviewPage').then((module) => ({
+    default: module.ReviewPage,
+  })),
+)
+const AccuracyPage = lazy(() =>
+  import('./pages/AccuracyPage').then((module) => ({
+    default: module.AccuracyPage,
   })),
 )
 const AccountsPage = lazy(() =>
@@ -37,6 +50,11 @@ const ForecastsPage = lazy(() =>
     default: module.ForecastsPage,
   })),
 )
+const TwinPage = lazy(() =>
+  import('./pages/TwinPage').then((module) => ({
+    default: module.TwinPage,
+  })),
+)
 const SavingsGoalsPage = lazy(() =>
   import('./pages/SavingsGoalsPage').then((module) => ({
     default: module.SavingsGoalsPage,
@@ -56,11 +74,14 @@ const SettingsPage = lazy(() =>
 const pageTitles: Record<PageId, string> = {
   overview: 'Overview',
   transactions: 'Transactions',
+  review: 'Review Queue',
+  accuracy: 'AI Accuracy',
   accounts: 'Accounts',
   connect: 'Connect Account',
   budgets: 'Budgets',
   bills: 'Bills & Subscriptions',
   forecasts: 'Forecasts',
+  twin: 'WealthIQ Twin',
   goals: 'Savings Goals',
   insights: 'AI Insights',
   settings: 'Settings',
@@ -73,9 +94,35 @@ function App() {
   const [signOutError, setSignOutError] = useState<string | null>(null)
   const [signingOut, setSigningOut] = useState(false)
   const [demoMode, setDemoMode] = useState(false)
-  const [activePage, setActivePage] = useState<PageId>('overview')
+  const [activePage, setActivePage] = useState<PageId>(() => pageFromUrl() ?? 'overview')
   const [query, setQuery] = useState('')
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [reviewCount, setReviewCount] = useState(0)
+  const [reviewMode, setReviewMode] = useState<ReviewMode>('queue')
+
+  // A clicked push notification asks an open window to show its page.
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return
+    const handler = (event: MessageEvent) => {
+      if (event.data?.type === 'navigate' && isPageId(event.data.page)) setActivePage(event.data.page)
+    }
+    navigator.serviceWorker.addEventListener('message', handler)
+    return () => navigator.serviceWorker.removeEventListener('message', handler)
+  }, [])
+
+  // The sidebar badge: refreshed on sign-in and on every page change.
+  useEffect(() => {
+    if (!user) return
+    let active = true
+    getReviewQueue(1)
+      .then((queue) => {
+        if (active) setReviewCount(queue.total)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [user, activePage])
 
   const restoreSession = useCallback(async () => {
     setSessionLoading(true)
@@ -156,6 +203,7 @@ function App() {
   }
 
   function navigateTo(page: PageId) {
+    if (page === 'review') setReviewMode('queue')
     setActivePage(page)
     setMobileNavOpen(false)
   }
@@ -177,6 +225,17 @@ function App() {
         return (
           <TransactionsPage query={query} onQueryChange={setQuery} />
         )
+      case 'review':
+        return <ReviewPage key={reviewMode} initialMode={reviewMode} onCountChange={setReviewCount} />
+      case 'accuracy':
+        return (
+          <AccuracyPage
+            onStartSpotCheck={() => {
+              setReviewMode('spot')
+              setActivePage('review')
+            }}
+          />
+        )
       case 'accounts':
         return <AccountsPage />
       case 'connect':
@@ -187,6 +246,8 @@ function App() {
         return <BillsPage />
       case 'forecasts':
         return <ForecastsPage />
+      case 'twin':
+        return <TwinPage onNavigate={navigateTo} />
       case 'goals':
         return <SavingsGoalsPage />
       case 'insights':
@@ -206,7 +267,7 @@ function App() {
       </a>
 
       <div className="flex min-h-screen">
-        <Sidebar activePage={activePage} onNavigate={navigateTo} demoMode={demoMode} />
+        <Sidebar activePage={activePage} onNavigate={navigateTo} demoMode={demoMode} reviewCount={reviewCount} />
 
         {mobileNavOpen && (
           <>
@@ -221,6 +282,7 @@ function App() {
               activePage={activePage}
               onNavigate={navigateTo}
               demoMode={demoMode}
+              reviewCount={reviewCount}
               onClose={() => setMobileNavOpen(false)}
             />
           </>

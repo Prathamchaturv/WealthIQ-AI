@@ -16,6 +16,7 @@ import { SavingsGoalCard } from '../components/SavingsGoalCard'
 import { StatCard } from '../components/StatCard'
 import { TransactionTable } from '../components/TransactionTable'
 import { UpcomingBillCard } from '../components/UpcomingBillCard'
+import { SafeToSpendCard } from '../components/twin/SafeToSpendCard'
 import {
   getDashboardSummary,
   getFinancialInsights,
@@ -348,6 +349,8 @@ export function OverviewPage({
           valueTone={savings < 0 ? 'negative' : 'positive'}
         />
       </section>
+
+      {!noAccountData && <SafeToSpendCard currency={summary.currency} onOpenTwin={() => onNavigate('twin')} />}
 
       <section className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-3">
         <ChartCard

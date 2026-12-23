@@ -193,3 +193,25 @@ def test_demo_provider_connection_records_are_owned_and_persisted(
         headers={"Origin": FRONTEND_ORIGIN},
     )
     assert duplicate.status_code == 409
+
+
+def test_demo_provider_can_reconnect_after_disconnect(client: TestClient) -> None:
+    register(client, "provider-reconnect@example.com")
+    first = client.post(
+        "/api/providers/demo-sandbox/connect",
+        headers={"Origin": FRONTEND_ORIGIN},
+    )
+    assert first.status_code == 201, first.text
+    disconnected = client.post(
+        f"/api/providers/connections/{first.json()['connection']['id']}/disconnect",
+        headers={"Origin": FRONTEND_ORIGIN},
+    )
+    assert disconnected.status_code == 200, disconnected.text
+
+    second = client.post(
+        "/api/providers/demo-sandbox/connect",
+        headers={"Origin": FRONTEND_ORIGIN},
+    )
+    assert second.status_code == 201, second.text
+    statuses = sorted(item["status"] for item in client.get("/api/providers/connections").json())
+    assert statuses == ["active", "disconnected"]

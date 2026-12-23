@@ -9,13 +9,19 @@ from app.db.base import Base
 
 if TYPE_CHECKING:
     from app.models.financial import (
+        AlertPreference,
+        CategorizationFeedback,
         Budget,
+        CounterpartyTag,
         FinancialAccount,
+        MerchantLLMCache,
         Notification,
         ProviderConnection,
+        PushSubscription,
         RecurringBill,
         SavingsContribution,
         SavingsGoal,
+        SurplusSuggestion,
         Transaction,
         UserCategory,
     )
@@ -84,5 +90,26 @@ class User(Base):
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
     )
     categories: Mapped[list["UserCategory"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", passive_deletes=True
+    )
+    counterparty_tags: Mapped[list["CounterpartyTag"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        overlaps="category",
+    )
+    merchant_llm_cache: Mapped[list["MerchantLLMCache"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", passive_deletes=True
+    )
+    categorization_feedback: Mapped[list["CategorizationFeedback"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", passive_deletes=True
+    )
+    surplus_suggestions: Mapped[list["SurplusSuggestion"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", passive_deletes=True
+    )
+    push_subscriptions: Mapped[list["PushSubscription"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", passive_deletes=True
+    )
+    alert_preference: Mapped["AlertPreference | None"] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
     )

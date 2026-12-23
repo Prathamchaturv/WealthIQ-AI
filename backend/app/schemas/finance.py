@@ -217,11 +217,30 @@ class CategorizationRequest(BaseModel):
     direction: Direction
 
 
+CategorizationSource = Literal[
+    "manual",
+    "correction",
+    "person_tag",
+    "dictionary",
+    "keyword",
+    "local_shop",
+    "person_rule",
+    "model",
+    "llm",
+    "fallback",
+]
+
+
 class CategorizationSuggestion(BaseModel):
     category_name: str
     category_type: CategoryType
     confidence: Decimal
-    source: Literal["rule", "model", "fallback"]
+    source: CategorizationSource
+    reason: str
+    needs_review: bool
+    counterparty_key: str | None
+    counterparty_name: str | None
+    is_person: bool
 
 
 class TransactionResponse(BaseModel):
@@ -240,6 +259,9 @@ class TransactionResponse(BaseModel):
     is_recurring: bool
     categorization_source: str
     categorization_confidence: Decimal | None
+    categorization_reason: str | None
+    needs_review: bool
+    counterparty_key: str | None
     occurred_at: datetime
     created_at: datetime
 

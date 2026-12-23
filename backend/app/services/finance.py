@@ -10,6 +10,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
+from app.db.expressions import money_sum
 from app.models import (
     Budget,
     FinancialAccount,
@@ -101,6 +102,9 @@ def transaction_response(transaction: Transaction) -> TransactionResponse:
         is_recurring=transaction.is_recurring,
         categorization_source=transaction.categorization_source,
         categorization_confidence=transaction.categorization_confidence,
+        categorization_reason=transaction.categorization_reason,
+        needs_review=transaction.needs_review,
+        counterparty_key=transaction.counterparty_key,
         occurred_at=ensure_utc(transaction.occurred_at),
         created_at=ensure_utc(transaction.created_at),
     )
@@ -354,7 +358,7 @@ def dashboard_summary(
     month_end = _next_month(current_month_start)
     for budget, category_name, category_color in budget_rows:
         spent = db.scalar(
-            select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+            select(money_sum(Transaction.amount)).where(
                 Transaction.user_id == user_id,
                 Transaction.category_id == budget.category_id,
                 Transaction.currency == selected_currency,
@@ -432,7 +436,7 @@ def dashboard_summary(
     savings_goals: list[GoalSummary] = []
     for goal in goal_rows:
         saved = db.scalar(
-            select(func.coalesce(func.sum(SavingsContribution.amount), 0)).where(
+            select(money_sum(SavingsContribution.amount)).where(
                 SavingsContribution.user_id == user_id,
                 SavingsContribution.goal_id == goal.id,
             )
@@ -456,7 +460,7 @@ def dashboard_summary(
         .select_from(Transaction)
         .where(
             Transaction.user_id == user_id,
-            Transaction.source.in_(("demo", "demo_seed")),
+            Transaction.source.in_(("demo", "demo_seed", "setu_sandbox")),
         )
     ) or 0
     has_non_demo = db.scalar(
@@ -464,7 +468,7 @@ def dashboard_summary(
         .select_from(Transaction)
         .where(
             Transaction.user_id == user_id,
-            Transaction.source.not_in(("demo", "demo_seed")),
+            Transaction.source.not_in(("demo", "demo_seed", "setu_sandbox")),
         )
     ) or 0
     savings_rate = (

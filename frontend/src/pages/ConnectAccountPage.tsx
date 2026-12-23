@@ -10,10 +10,12 @@ import {
   RefreshCw,
   ShieldCheck,
   Unplug,
+  ExternalLink,
 } from 'lucide-react'
 import { LoadingState } from '../components/LoadingState'
 import {
   connectDemoProvider,
+  createSetuConsent,
   disconnectProviderConnection,
   getProviderCatalog,
   getProviderConnections,
@@ -46,7 +48,8 @@ export function ConnectAccountPage({ onNavigate }: ConnectAccountPageProps) {
   const [connections, setConnections] = useState<ProviderConnection[]>([])
   const [loading, setLoading] = useState(true)
   const [busyConnection, setBusyConnection] = useState<string | null>(null)
-  const [busyAction, setBusyAction] = useState<'connect' | null>(null)
+  const [busyAction, setBusyAction] = useState<'connect' | 'setu' | null>(null)
+  const [vua, setVua] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -123,11 +126,22 @@ export function ConnectAccountPage({ onNavigate }: ConnectAccountPageProps) {
     setNotice(null)
     try {
       const result = await refreshProviderConnection(connection.id)
-      setNotice(
-        result.imported_count > 0
-          ? `Sandbox refresh added ${result.imported_count} synthetic transactions.`
-          : `Sandbox refresh complete. ${result.duplicate_count} sample transactions were already in your ledger.`,
-      )
+      if (connection.provider_id === 'setu_aa') {
+        const next = result.connection
+        setNotice(
+          next.status === 'pending'
+            ? `Consent is still ${next.external_status?.toLowerCase() ?? 'pending'}. Approve it on Setu's page, then check again.`
+            : next.status === 'disconnected'
+              ? `Consent ${next.external_status?.toLowerCase() ?? 'closed'}; nothing was imported.`
+              : `Setu sandbox: ${result.imported_count} new transactions imported, ${result.duplicate_count} duplicates skipped. All of it is sandbox mock data.`,
+        )
+      } else {
+        setNotice(
+          result.imported_count > 0
+            ? `Sandbox refresh added ${result.imported_count} synthetic transactions.`
+            : `Sandbox refresh complete. ${result.duplicate_count} sample transactions were already in your ledger.`,
+        )
+      }
       await refresh()
     } catch (requestError) {
       setError(
@@ -165,6 +179,27 @@ export function ConnectAccountPage({ onNavigate }: ConnectAccountPageProps) {
       setBusyConnection(null)
     }
   }
+
+  async function startSetuConsent() {
+    setBusyAction('setu')
+    setError(null)
+    setNotice(null)
+    try {
+      const connection = await createSetuConsent({ vua: vua.trim() })
+      if (connection.consent_url) window.open(connection.consent_url, '_blank', 'noopener,noreferrer')
+      setNotice("Consent created. Approve it on Setu's sandbox page (opened in a new tab), then press Check status below.")
+      await refresh()
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Unable to start a Setu consent.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const setu = catalog?.providers.find((provider) => provider.provider_id === 'setu_aa')
+  const hasOpenSetu = connections.some(
+    (connection) => connection.provider_id === 'setu_aa' && connection.status !== 'disconnected',
+  )
 
   const hasActiveSandbox = connections.some(
     (connection) =>
@@ -267,6 +302,60 @@ export function ConnectAccountPage({ onNavigate }: ConnectAccountPageProps) {
             </article>
           </section>
 
+          {setu && (
+            <section aria-labelledby="setu-title" className="mt-4 rounded-2xl border border-[#e7e9e4] bg-white p-5 sm:p-6">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#eef1f7] text-[#4d5f86]">
+                    <Landmark size={19} aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 id="setu-title" className="text-sm font-semibold text-[#293a32]">{setu.display_name}</h2>
+                    <p className="mt-1 max-w-2xl text-xs leading-5 text-slate-500">{setu.description}</p>
+                  </div>
+                </div>
+                <span className="rounded-full border border-[#efe2c9] bg-[#fffdf7] px-2.5 py-1 text-[10px] font-semibold text-[#8a5f25]">
+                  {setu.data_label ?? 'Sandbox mock data'}
+                </span>
+              </div>
+              {!setu.available ? (
+                <div className="mt-4 rounded-xl bg-[#f7f8f5] px-4 py-3 text-[11px] leading-5 text-slate-600">
+                  Not set up on this server. It needs these settings in the backend .env file:{' '}
+                  <span className="font-mono text-[10px]">{setu.missing_settings?.join(', ')}</span>. The values come from
+                  Setu's Bridge dashboard; never commit them.
+                </div>
+              ) : (
+                <form
+                  className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-end"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void startSetuConsent()
+                  }}
+                >
+                  <label className="block flex-1 text-xs font-medium text-[#52645a]">
+                    Mobile number or AA handle
+                    <input
+                      required
+                      value={vua}
+                      onChange={(event) => setVua(event.target.value)}
+                      pattern="[0-9]{10}(@[a-z0-9]{2,30})?"
+                      placeholder="9999999999@onemoney"
+                      className="mt-1.5 w-full rounded-xl border border-[#e5e9e3] px-3 py-2.5 text-sm"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={busyAction !== null || hasOpenSetu}
+                    className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#16845b] px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-[#116e4b] disabled:opacity-55"
+                  >
+                    <Link2 size={14} aria-hidden="true" />
+                    {hasOpenSetu ? 'Consent already open' : busyAction === 'setu' ? 'Creating consent…' : 'Start consent'}
+                  </button>
+                </form>
+              )}
+            </section>
+          )}
+
           <section className="mt-7 rounded-2xl border border-[#e7e9e4] bg-white p-5 sm:p-6">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
@@ -315,8 +404,11 @@ export function ConnectAccountPage({ onNavigate }: ConnectAccountPageProps) {
                             {connection.status}
                           </span>
                           <span className="rounded-full border border-[#e5e9e3] px-2 py-0.5 text-[9px] font-medium text-slate-500">
-                            {connection.connection_mode}
+                            {connection.data_label ?? connection.connection_mode}
                           </span>
+                          {connection.external_status && (
+                            <span className="text-[9px] font-medium text-slate-400">Consent: {connection.external_status.toLowerCase()}</span>
+                          )}
                         </div>
                         <p className="mt-1 text-[10px] leading-4 text-slate-400">
                           {connection.account_count} linked {connection.account_count === 1 ? 'account' : 'accounts'}
@@ -324,6 +416,37 @@ export function ConnectAccountPage({ onNavigate }: ConnectAccountPageProps) {
                         </p>
                       </div>
                     </div>
+                    {connection.status === 'pending' && connection.provider_id === 'setu_aa' && (
+                      <div className="flex shrink-0 flex-wrap items-center gap-2 pl-12 sm:pl-0">
+                        {connection.consent_url && (
+                          <a
+                            href={connection.consent_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#e5e9e3] bg-white px-3 py-2 text-[10px] font-semibold text-[#52645a] hover:bg-[#f6f8f5]"
+                          >
+                            <ExternalLink size={12} aria-hidden="true" /> Approve on Setu
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void refreshConnection(connection)}
+                          disabled={busyConnection !== null}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#e5e9e3] bg-white px-3 py-2 text-[10px] font-semibold text-[#52645a] hover:bg-[#f6f8f5] disabled:opacity-50"
+                        >
+                          <RefreshCw size={12} aria-hidden="true" />
+                          {busyConnection === connection.id ? 'Checking…' : 'Check status'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void disconnect(connection)}
+                          disabled={busyConnection !== null}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#f0dfda] bg-white px-3 py-2 text-[10px] font-semibold text-[#a45146] hover:bg-[#fff7f5] disabled:opacity-50"
+                        >
+                          <Unplug size={12} aria-hidden="true" /> Cancel
+                        </button>
+                      </div>
+                    )}
                     {connection.status === 'active' && (
                       <div className="flex shrink-0 items-center gap-2 pl-12 sm:pl-0">
                         <button

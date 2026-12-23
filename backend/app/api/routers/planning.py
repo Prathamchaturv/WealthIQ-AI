@@ -8,9 +8,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.dependencies import get_current_user, require_trusted_origin
+from app.db.expressions import money_sum
 from app.db.session import get_db
 from app.models import (
     Budget,
+    SurplusSuggestion,
     RecurringBill,
     SavingsContribution,
     SavingsGoal,
@@ -21,6 +23,15 @@ from app.models import (
 from app.schemas.planning import (
     BudgetCreate,
     BudgetResponse,
+    BudgetSuggestionItem,
+    BudgetSuggestionsApply,
+    BudgetSuggestionsApplyResponse,
+    BudgetSuggestionsResponse,
+    CommittedItemResponse,
+    SurplusAccept,
+    SurplusItemResponse,
+    SurplusLineResponse,
+    SurplusSuggestionResponse,
     BudgetUpdate,
     RecurringBillCreate,
     RecurringBillResponse,
@@ -32,7 +43,16 @@ from app.schemas.planning import (
     SavingsGoalResponse,
     SavingsGoalUpdate,
 )
+from app.services.budgeting import build_budget_plan
 from app.services.finance import estimate_goal_completion
+from app.services.surplus import (
+    SuggestionStateError,
+    SurplusPlan,
+    accept_suggestion,
+    build_surplus_plan,
+    record_suggestion,
+)
+from app.services.twin.history import choose_currency, from_minor
 from app.services.planning import advance_due_date, detect_recurring_transactions
 
 router = APIRouter(tags=["financial planning"])
@@ -89,7 +109,7 @@ def _budget_response(
     user_id: UUID,
 ) -> BudgetResponse:
     spent = db.scalar(
-        select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+        select(money_sum(Transaction.amount)).where(
             Transaction.user_id == user_id,
             Transaction.category_id == category.id,
             Transaction.currency == budget.currency,
@@ -125,6 +145,8 @@ def _budget_response(
         warning_level=warning,
         period_start=budget.period_start,
         period_end=budget.period_end,
+        limit_source=budget.limit_source,
+        limit_reason=budget.limit_reason,
     )
 
 
@@ -165,6 +187,136 @@ def list_budgets(
         )
         for budget, category in db.execute(statement)
     ]
+
+
+def _resolve_currency(db: Session, user_id: UUID, currency: str | None) -> tuple[str, list[str]]:
+    selected, currencies = choose_currency(db, user_id=user_id, currency=currency)
+    if currency and currency not in currencies and currencies:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"No {currency} data found.",
+        )
+    return selected, currencies
+
+
+@router.get("/api/budgets/suggestions", response_model=BudgetSuggestionsResponse)
+def get_budget_suggestions(
+    currency: str | None = Query(default=None, pattern=r"^[A-Z]{3}$"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> BudgetSuggestionsResponse:
+    selected, currencies = _resolve_currency(db, current_user.id, currency)
+    plan = build_budget_plan(db, user_id=current_user.id, currency=selected)
+    return BudgetSuggestionsResponse(
+        currency=selected,
+        currencies=currencies,
+        month_start=plan.month_start,
+        available=plan.available,
+        message=plan.message,
+        basis=plan.basis,
+        expected_income=from_minor(plan.expected_income),
+        income_note=plan.income_note,
+        committed=[
+            CommittedItemResponse(
+                name=item.name, kind=item.kind, amount=from_minor(item.amount), due_date=item.due_date
+            )
+            for item in plan.committed
+        ],
+        committed_total=from_minor(plan.committed_total),
+        room=from_minor(plan.room),
+        typical_total=from_minor(plan.typical_total),
+        suggested_total=from_minor(plan.suggested_total),
+        shortfall=from_minor(plan.shortfall),
+        summary=plan.summary,
+        is_mostly_demo_data=plan.history.demo_share > 0.5,
+        items=[
+            BudgetSuggestionItem(
+                category_id=item.category_id,
+                category_name=item.category_name,
+                kind=item.kind,
+                typical=from_minor(item.typical),
+                last_month=from_minor(item.last_month) if item.last_month is not None else None,
+                suggested=from_minor(item.suggested),
+                current_limit=from_minor(item.current_limit) if item.current_limit is not None else None,
+                current_source=item.current_source,
+                change=(
+                    from_minor(item.suggested - item.current_limit)
+                    if item.current_limit is not None
+                    else None
+                ),
+                manual_override=item.manual_override,
+                reasons=item.reasons,
+            )
+            for item in plan.items
+        ],
+    )
+
+
+@router.post(
+    "/api/budgets/suggestions/apply",
+    response_model=BudgetSuggestionsApplyResponse,
+    dependencies=protected_mutation,
+)
+def apply_budget_suggestions(
+    payload: BudgetSuggestionsApply,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> BudgetSuggestionsApplyResponse:
+    selected, _ = _resolve_currency(db, current_user.id, payload.currency)
+    # Recomputed here: the client never supplies the amounts.
+    plan = build_budget_plan(db, user_id=current_user.id, currency=selected)
+    wanted = set(payload.category_ids) if payload.category_ids is not None else None
+    if wanted is not None:
+        unknown = wanted - {item.category_id for item in plan.items}
+        if unknown:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Some categories have no suggestion this month.",
+            )
+    start, end = _month_bounds(datetime.now(timezone.utc).date())
+    applied: list[tuple[Budget, UserCategory]] = []
+    skipped: list[str] = []
+    categories = {
+        category.id: category
+        for category in db.scalars(select(UserCategory).where(UserCategory.user_id == current_user.id))
+    }
+    for item in plan.items:
+        if wanted is not None and item.category_id not in wanted:
+            continue
+        if wanted is None and item.manual_override:
+            skipped.append(item.category_name)
+            continue
+        budget = db.scalar(
+            select(Budget).where(
+                Budget.user_id == current_user.id,
+                Budget.category_id == item.category_id,
+                Budget.period_start == start,
+                Budget.currency == selected,
+            )
+        )
+        if budget is None:
+            budget = Budget(
+                user_id=current_user.id,
+                category_id=item.category_id,
+                name=item.category_name,
+                currency=selected,
+                period_start=start,
+                period_end=end,
+                amount=from_minor(item.suggested),
+            )
+            db.add(budget)
+        budget.amount = from_minor(item.suggested)
+        budget.limit_source = "suggested"
+        budget.limit_reason = " ".join(item.reasons)[:400]
+        applied.append((budget, categories[item.category_id]))
+    db.commit()
+    return BudgetSuggestionsApplyResponse(
+        applied=[
+            _budget_response(db, budget=budget, category=category, user_id=current_user.id)
+            for budget, category in applied
+        ],
+        skipped_manual=skipped,
+    )
 
 
 @router.post(
@@ -208,6 +360,7 @@ def create_budget(
         currency=payload.currency,
         period_start=start,
         period_end=end,
+        limit_source="manual",
     )
     db.add(budget)
     try:
@@ -266,7 +419,10 @@ def update_budget(
         budget.category_id = next_category.id
         budget.name = next_category.name
     if "amount" in changes:
+        # Editing a limit by hand is a manual override; suggestions will not replace it.
         budget.amount = changes["amount"]
+        budget.limit_source = "manual"
+        budget.limit_reason = None
     try:
         db.commit()
     except IntegrityError:
@@ -458,7 +614,7 @@ def _goal_response(
     db: Session, *, goal: SavingsGoal, user_id: UUID
 ) -> SavingsGoalResponse:
     saved = db.scalar(
-        select(func.coalesce(func.sum(SavingsContribution.amount), 0)).where(
+        select(money_sum(SavingsContribution.amount)).where(
             SavingsContribution.user_id == user_id,
             SavingsContribution.goal_id == goal.id,
         )
@@ -575,7 +731,7 @@ def update_savings_goal(
     changes = payload.model_dump(exclude_unset=True)
     if "target_amount" in changes:
         current_amount = db.scalar(
-            select(func.coalesce(func.sum(SavingsContribution.amount), 0)).where(
+            select(money_sum(SavingsContribution.amount)).where(
                 SavingsContribution.user_id == current_user.id,
                 SavingsContribution.goal_id == goal.id,
             )
@@ -660,3 +816,143 @@ def delete_savings_goal(
     goal = _owned_goal(db, user_id=current_user.id, goal_id=goal_id)
     db.delete(goal)
     db.commit()
+
+
+def _surplus_response(
+    *, plan: SurplusPlan | None, suggestion: SurplusSuggestion | None
+) -> SurplusSuggestionResponse:
+    if suggestion is not None:
+        items = [
+            SurplusItemResponse(
+                id=item.id,
+                goal_id=item.goal_id,
+                goal_name=item.goal_name,
+                suggested_amount=item.suggested_amount,
+                accepted_amount=item.accepted_amount,
+                reason=item.reason,
+            )
+            for item in suggestion.items
+        ]
+    else:
+        items = [
+            SurplusItemResponse(
+                id=None,
+                goal_id=share.goal_id,
+                goal_name=share.goal_name,
+                suggested_amount=from_minor(share.amount),
+                accepted_amount=None,
+                reason=share.reason,
+            )
+            for share in (plan.shares if plan else [])
+        ]
+    return SurplusSuggestionResponse(
+        id=suggestion.id if suggestion else None,
+        currency=suggestion.currency if suggestion else plan.currency,
+        surplus_amount=suggestion.surplus_amount if suggestion else from_minor(plan.surplus),
+        status=suggestion.status if suggestion else "none",
+        explanation=suggestion.explanation if suggestion else plan.explanation,
+        lines=[
+            SurplusLineResponse(label=line.label, amount=from_minor(line.amount))
+            for line in (plan.lines if plan else [])
+        ],
+        items=items,
+        window_end=plan.window_end if plan else None,
+        data_message=plan.data_message if plan else None,
+        is_mostly_demo_data=plan.is_mostly_demo_data if plan else False,
+        created_at=suggestion.created_at if suggestion else None,
+        decided_at=suggestion.decided_at if suggestion else None,
+    )
+
+
+@router.post(
+    "/api/surplus/suggestions",
+    response_model=SurplusSuggestionResponse,
+    dependencies=protected_mutation,
+)
+def suggest_surplus(
+    currency: str | None = Query(default=None, pattern=r"^[A-Z]{3}$"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> SurplusSuggestionResponse:
+    """Work out today's surplus and record the suggestion (identical repeats are reused)."""
+    selected, _ = _resolve_currency(db, current_user.id, currency)
+    plan = build_surplus_plan(db, user_id=current_user.id, currency=selected)
+    suggestion = record_suggestion(db, user_id=current_user.id, plan=plan)
+    db.commit()
+    return _surplus_response(plan=plan, suggestion=suggestion)
+
+
+@router.get("/api/surplus/suggestions", response_model=list[SurplusSuggestionResponse])
+def list_surplus_suggestions(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[SurplusSuggestionResponse]:
+    suggestions = db.scalars(
+        select(SurplusSuggestion)
+        .where(SurplusSuggestion.user_id == current_user.id)
+        .order_by(SurplusSuggestion.created_at.desc())
+        .limit(20)
+    )
+    return [_surplus_response(plan=None, suggestion=item) for item in suggestions]
+
+
+def _owned_suggestion(db: Session, *, user_id: UUID, suggestion_id: UUID) -> SurplusSuggestion:
+    suggestion = db.scalar(
+        select(SurplusSuggestion).where(
+            SurplusSuggestion.id == suggestion_id, SurplusSuggestion.user_id == user_id
+        )
+    )
+    if suggestion is None:
+        raise _not_found("Suggestion")
+    return suggestion
+
+
+@router.post(
+    "/api/surplus/suggestions/{suggestion_id}/accept",
+    response_model=SurplusSuggestionResponse,
+    dependencies=protected_mutation,
+)
+def accept_surplus_suggestion(
+    suggestion_id: UUID,
+    payload: SurplusAccept | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> SurplusSuggestionResponse:
+    suggestion = _owned_suggestion(db, user_id=current_user.id, suggestion_id=suggestion_id)
+    amounts = None
+    if payload is not None and payload.items is not None:
+        known = {item.id for item in suggestion.items}
+        if any(item.item_id not in known for item in payload.items):
+            raise _not_found("Suggestion item")
+        amounts = {item.item_id: item.amount for item in payload.items}
+    try:
+        accept_suggestion(db, user_id=current_user.id, suggestion=suggestion, amounts=amounts)
+    except SuggestionStateError as error:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from None
+    db.commit()
+    db.refresh(suggestion)
+    return _surplus_response(plan=None, suggestion=suggestion)
+
+
+@router.post(
+    "/api/surplus/suggestions/{suggestion_id}/dismiss",
+    response_model=SurplusSuggestionResponse,
+    dependencies=protected_mutation,
+)
+def dismiss_surplus_suggestion(
+    suggestion_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> SurplusSuggestionResponse:
+    suggestion = _owned_suggestion(db, user_id=current_user.id, suggestion_id=suggestion_id)
+    if suggestion.status != "suggested":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"This suggestion was already {suggestion.status}.",
+        )
+    suggestion.status = "dismissed"
+    suggestion.decided_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(suggestion)
+    return _surplus_response(plan=None, suggestion=suggestion)

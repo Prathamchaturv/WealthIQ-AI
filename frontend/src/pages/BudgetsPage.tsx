@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { AlertTriangle, CheckCircle2, Pencil, Plus, Trash2, Wallet } from 'lucide-react'
 import { EmptyState } from '../components/EmptyState'
+import { SuggestedLimits } from '../components/planning/SuggestedLimits'
 import { FormDialog } from '../components/FormDialog'
 import { LoadingState } from '../components/LoadingState'
 import {
@@ -41,6 +42,7 @@ export function BudgetsPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
+  const [suggestionVersion, setSuggestionVersion] = useState(0)
 
   const currencies = useMemo(
     () => [...new Set(accounts.map((account) => account.currency))].sort(),
@@ -48,6 +50,7 @@ export function BudgetsPage() {
   )
 
   const refresh = useCallback(async () => {
+    setSuggestionVersion((value) => value + 1)
     try {
       const [nextBudgets, nextCategories, nextAccounts] = await fetchBudgetPage(currency)
       setError(null)
@@ -220,6 +223,17 @@ export function BudgetsPage() {
             />
           </section>
 
+          {currency && (
+            <SuggestedLimits
+              currency={currency}
+              version={suggestionVersion}
+              onApplied={(message) => {
+                setSuccess(message)
+                void refresh()
+              }}
+            />
+          )}
+
           <section className="rounded-2xl border border-[#e7e9e4] bg-white p-5 sm:p-6">
             <div className="mb-4 flex items-center justify-between gap-3">
               <div>
@@ -258,7 +272,13 @@ export function BudgetsPage() {
                           </div>
                           <p className="mt-1 text-xs text-slate-500">
                             {formatCurrency(Number(budget.spent), currency)} spent of {formatCurrency(Number(budget.amount), currency)}
+                            <span className="ml-2 rounded-full bg-[#f1f3ef] px-2 py-0.5 text-[10px] font-medium text-slate-500">
+                              {budget.limit_source === 'suggested' ? 'Suggested limit' : 'Set by you'}
+                            </span>
                           </p>
+                          {budget.limit_reason && (
+                            <p className="mt-1 max-w-2xl text-[10px] leading-4 text-slate-400">{budget.limit_reason}</p>
+                          )}
                         </div>
                         <div className="flex gap-1">
                           <button type="button" aria-label={`Edit ${budget.category_name} budget`} onClick={() => openEdit(budget)} disabled={busy} className="rounded-lg p-2 text-slate-500 hover:bg-[#f4f6f3] disabled:opacity-50"><Pencil size={14} /></button>

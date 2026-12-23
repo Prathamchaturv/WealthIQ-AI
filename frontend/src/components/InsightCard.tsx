@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowRight,
   CalendarClock,
+  Coins,
   CreditCard,
   Target,
   TrendingUp,
@@ -17,6 +18,8 @@ const insightIcons: Record<FinancialInsight['insight_type'], typeof TrendingUp> 
   savings_opportunity: Target,
   goal_pacing: Target,
   subscription_review: CreditCard,
+  money_leak: Coins,
+  subscription_price_increase: TrendingUp,
 }
 
 const insightLabels: Record<FinancialInsight['insight_type'], string> = {
@@ -27,6 +30,8 @@ const insightLabels: Record<FinancialInsight['insight_type'], string> = {
   savings_opportunity: 'Savings opportunity',
   goal_pacing: 'Goal progress',
   subscription_review: 'Subscription review',
+  money_leak: 'Money leak',
+  subscription_price_increase: 'Price increase',
 }
 
 const severityStyles: Record<FinancialInsight['severity'], string> = {
@@ -44,7 +49,7 @@ export function InsightCard({
 }) {
   const Icon = insightIcons[insight.insight_type]
   const evidence = Object.entries(insight.supporting_data)
-    .filter(([key]) => !['category', 'bill', 'goal', 'subscription'].includes(key))
+    .filter(([key]) => !['category', 'bill', 'goal', 'subscription', 'merchant'].includes(key))
     .slice(0, 2)
 
   return (

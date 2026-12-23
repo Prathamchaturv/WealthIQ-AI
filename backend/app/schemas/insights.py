@@ -12,6 +12,8 @@ InsightType = Literal[
     "savings_opportunity",
     "goal_pacing",
     "subscription_review",
+    "money_leak",
+    "subscription_price_increase",
 ]
 InsightSeverity = Literal["low", "medium", "high"]
 
@@ -43,6 +45,7 @@ class NotificationResponse(BaseModel):
         "forecasts",
         "goals",
         "insights",
+        "twin",
     ] | None = None
 
 

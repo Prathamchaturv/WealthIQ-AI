@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.dependencies import get_current_user, require_trusted_origin
+from app.db.expressions import money_sum, zero_money
 from app.db.session import get_db
 from app.models import (
     Budget,
@@ -52,6 +53,7 @@ from app.services.csv_import import (
     CSVMapping,
     read_csv_document,
 )
+from app.services.categorization.feedback import record_feedback
 from app.services.finance import (
     account_response,
     account_transaction_totals,
@@ -61,12 +63,17 @@ from app.services.finance import (
     transaction_response,
 )
 from app.services.categorization import (
+    Categorizer,
+    CategoryPrediction,
+    apply_prediction,
+    counterparty_key_for,
     ensure_default_categories,
     get_or_create_category,
-    predict_category,
+    manual_prediction,
 )
 from app.services.providers.csv_import import CSVImportProvider
 from app.services.providers.interface import ProviderSessionRequest
+from app.services.demo_story import load_freelancer_story
 from app.services.reminders import run_reminder_cycle
 
 router = APIRouter(tags=["financial data"])
@@ -149,7 +156,12 @@ def _reject_duplicate(db: Session, *, user_id: UUID, fingerprint: str) -> None:
 
 
 def _transaction_from_payload(
-    db: Session, *, user_id: UUID, payload: TransactionCreate, source: str = "manual"
+    db: Session,
+    *,
+    user_id: UUID,
+    payload: TransactionCreate,
+    source: str = "manual",
+    categorizer: Categorizer | None = None,
 ) -> Transaction:
     account = _owned_account(db, user_id=user_id, account_id=payload.account_id)
     if not account.is_active:
@@ -164,15 +176,13 @@ def _transaction_from_payload(
             category_id=payload.category_id,
             direction=payload.direction,
         )
-        category_source = "manual"
-        category_confidence = Decimal("1.0000")
+        prediction = manual_prediction(
+            category, merchant=payload.merchant, description=payload.description
+        )
     else:
-        prediction = predict_category(
-            db,
-            user_id=user_id,
-            merchant=payload.merchant,
-            description=payload.description,
-            direction=payload.direction,
+        categorizer = categorizer or Categorizer(db, user_id=user_id)
+        prediction = categorizer.predict(
+            payload.merchant, payload.description, payload.direction
         )
         category = get_or_create_category(
             db,
@@ -180,8 +190,6 @@ def _transaction_from_payload(
             name=prediction.name,
             direction=payload.direction,
         )
-        category_source = prediction.source
-        category_confidence = prediction.confidence
     fingerprint = _transaction_fingerprint(
         account_id=account.id,
         occurred_at=payload.occurred_at,
@@ -191,7 +199,7 @@ def _transaction_from_payload(
         merchant=payload.merchant,
     )
     _reject_duplicate(db, user_id=user_id, fingerprint=fingerprint)
-    return Transaction(
+    transaction = Transaction(
         user_id=user_id,
         financial_account_id=account.id,
         category_id=category.id if category else None,
@@ -204,10 +212,10 @@ def _transaction_from_payload(
         source=source,
         is_recurring=payload.is_recurring,
         fingerprint=fingerprint,
-        categorization_source=category_source,
-        categorization_confidence=category_confidence,
         occurred_at=payload.occurred_at,
     )
+    apply_prediction(transaction, prediction)
+    return transaction
 
 
 @router.get("/api/accounts", response_model=list[AccountResponse])
@@ -391,18 +399,20 @@ def categorize_transaction(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> CategorizationSuggestion:
-    prediction = predict_category(
-        db,
-        user_id=current_user.id,
-        merchant=payload.merchant,
-        description=payload.description,
-        direction=payload.direction,
+    prediction = Categorizer(db, user_id=current_user.id).predict(
+        payload.merchant, payload.description, payload.direction
     )
+    db.commit()  # keeps any LLM cache entry
     return CategorizationSuggestion(
         category_name=prediction.name,
         category_type=prediction.category_type,
         confidence=prediction.confidence,
         source=prediction.source,
+        reason=prediction.reason,
+        needs_review=prediction.needs_review,
+        counterparty_key=prediction.counterparty_key,
+        counterparty_name=prediction.counterparty_name,
+        is_person=prediction.is_person,
     )
 
 
@@ -419,6 +429,7 @@ def list_transactions(
     sort_order: str = Query(default="desc", pattern="^(asc|desc)$"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
+    needs_review: bool | None = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TransactionPageResponse:
@@ -447,6 +458,8 @@ def list_transactions(
         predicates.append(Transaction.direction == direction)
     if currency:
         predicates.append(Transaction.currency == currency)
+    if needs_review is not None:
+        predicates.append(Transaction.needs_review.is_(needs_review))
     if date_from:
         predicates.append(
             Transaction.occurred_at >= datetime.combine(date_from, time.min, timezone.utc)
@@ -462,13 +475,11 @@ def list_transactions(
     totals_by_currency = db.execute(
         select(
             Transaction.currency,
-            func.coalesce(
-                func.sum(case((Transaction.direction == "income", Transaction.amount), else_=0)),
-                0,
+            money_sum(
+                case((Transaction.direction == "income", Transaction.amount), else_=zero_money())
             ),
-            func.coalesce(
-                func.sum(case((Transaction.direction == "expense", Transaction.amount), else_=0)),
-                0,
+            money_sum(
+                case((Transaction.direction == "expense", Transaction.amount), else_=zero_money())
             ),
         )
         .where(*predicates)
@@ -600,19 +611,20 @@ def update_transaction(
             category_id=category_id,
             direction=direction,
         )
-        if category.id != transaction.category_id:
-            category_source = "manual"
-            category_confidence = Decimal("1.0000")
-        else:
-            category_source = transaction.categorization_source
-            category_confidence = transaction.categorization_confidence
+        prediction: CategoryPrediction | None = (
+            manual_prediction(
+                category,
+                merchant=changes.get("merchant", transaction.merchant),
+                description=changes.get("description", transaction.description),
+            )
+            if category.id != transaction.category_id or transaction.needs_review
+            else None
+        )
     elif category_id_provided or direction != transaction.direction:
-        prediction = predict_category(
-            db,
-            user_id=current_user.id,
-            merchant=changes.get("merchant", transaction.merchant),
-            description=changes.get("description", transaction.description),
-            direction=direction,
+        prediction = Categorizer(db, user_id=current_user.id).predict(
+            changes.get("merchant", transaction.merchant),
+            changes.get("description", transaction.description),
+            direction,
         )
         category = get_or_create_category(
             db,
@@ -620,8 +632,6 @@ def update_transaction(
             name=prediction.name,
             direction=direction,
         )
-        category_source = prediction.source
-        category_confidence = prediction.confidence
     else:
         category = _owned_category(
             db,
@@ -629,8 +639,7 @@ def update_transaction(
             category_id=category_id,
             direction=direction,
         )
-        category_source = transaction.categorization_source
-        category_confidence = transaction.categorization_confidence
+        prediction = None
     updated = {
         "account_id": account.id,
         "amount": changes.get("amount", transaction.amount),
@@ -652,10 +661,16 @@ def update_transaction(
             status_code=status.HTTP_409_CONFLICT,
             detail="An identical transaction already exists for this account and timestamp.",
         )
+    if prediction is not None and prediction.source == "manual" and category is not None:
+        record_feedback(db, transaction, chosen_category=category.name, context="edit")
     transaction.financial_account_id = account.id
     transaction.category_id = category.id if category else None
-    transaction.categorization_source = category_source
-    transaction.categorization_confidence = category_confidence
+    if prediction is not None:
+        apply_prediction(transaction, prediction)
+    else:
+        transaction.counterparty_key = counterparty_key_for(
+            updated["merchant"], updated["description"]
+        )
     transaction.currency = account.currency
     transaction.fingerprint = fingerprint
     for field in ("amount", "direction", "description", "merchant", "notes", "is_recurring", "occurred_at"):
@@ -981,6 +996,7 @@ def commit_csv_import(
         refresh=True,
     )
     account = _owned_account(db, user_id=current_user.id, account_id=mapping.account_id)
+    categorizer = Categorizer(db, user_id=current_user.id)
     try:
         for row in valid_rows:
             if row.category:
@@ -990,43 +1006,34 @@ def commit_csv_import(
                     name=row.category,
                     direction=row.direction,
                 )
-                category_source = "manual"
-                category_confidence = Decimal("1.0000")
-            else:
-                prediction = predict_category(
-                    db,
-                    user_id=current_user.id,
-                    merchant=row.merchant,
-                    description=row.description,
-                    direction=row.direction,
+                prediction = manual_prediction(
+                    category, merchant=row.merchant, description=row.description
                 )
+            else:
+                prediction = categorizer.predict(row.merchant, row.description, row.direction)
                 category = get_or_create_category(
                     db,
                     user_id=current_user.id,
                     name=prediction.name,
                     direction=row.direction,
                 )
-                category_source = prediction.source
-                category_confidence = prediction.confidence
-            db.add(
-                Transaction(
-                    user_id=current_user.id,
-                    financial_account_id=account.id,
-                    category_id=category.id if category else None,
-                    amount=row.amount,
-                    currency=account.currency,
-                    direction=row.direction,
-                    description=row.description,
-                    merchant=row.merchant,
-                    notes=row.notes,
-                    source="csv",
-                    is_recurring=row.is_recurring,
-                    fingerprint=row.fingerprint,
-                    categorization_source=category_source,
-                    categorization_confidence=category_confidence,
-                    occurred_at=row.occurred_at,
-                )
+            imported = Transaction(
+                user_id=current_user.id,
+                financial_account_id=account.id,
+                category_id=category.id if category else None,
+                amount=row.amount,
+                currency=account.currency,
+                direction=row.direction,
+                description=row.description,
+                merchant=row.merchant,
+                notes=row.notes,
+                source="csv",
+                is_recurring=row.is_recurring,
+                fingerprint=row.fingerprint,
+                occurred_at=row.occurred_at,
             )
+            apply_prediction(imported, prediction)
+            db.add(imported)
         db.commit()
     except HTTPException:
         db.rollback()
@@ -1192,6 +1199,7 @@ def get_demo_data_status(
     dependencies=protected_mutation,
 )
 def load_demo_data(
+    scenario: Literal["default", "freelancer"] = Query(default="default"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DemoDataResponse:
@@ -1206,6 +1214,12 @@ def load_demo_data(
             status_code=status.HTTP_409_CONFLICT,
             detail="Demo data can only be loaded before you add real accounts or transactions.",
         )
+
+    if scenario == "freelancer":
+        counts = load_freelancer_story(db, user_id=current_user.id)
+        db.commit()
+        notification_count = run_reminder_cycle(db, user_id=current_user.id)
+        return DemoDataResponse(**counts, notification_count=notification_count)
 
     account = FinancialAccount(
         user_id=current_user.id,

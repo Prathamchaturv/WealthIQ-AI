@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowUpRight, CircleCheck, Pencil, Plus, Target, Trash2 } from 'lucide-react'
 import { EmptyState } from '../components/EmptyState'
+import { SurplusCard } from '../components/planning/SurplusCard'
 import { FormDialog } from '../components/FormDialog'
 import { LoadingState } from '../components/LoadingState'
 import {
@@ -58,6 +59,7 @@ export function SavingsGoalsPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
+  const [surplusVersion, setSurplusVersion] = useState(0)
 
   const currencies = useMemo(
     () => [...new Set(accounts.map((account) => account.currency))].sort(),
@@ -158,6 +160,7 @@ export function SavingsGoalsPage() {
       }
       setFormOpen(false)
       setSuccess(editing ? 'Savings goal updated.' : 'Savings goal created.')
+      setSurplusVersion((value) => value + 1)
       await refresh()
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Unable to save this goal.')
@@ -181,6 +184,7 @@ export function SavingsGoalsPage() {
       setContributionAmount('')
       setContributionNote('')
       setSuccess('Contribution recorded in your savings ledger.')
+      setSurplusVersion((value) => value + 1)
       await refresh()
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Unable to record this contribution.')
@@ -207,6 +211,7 @@ export function SavingsGoalsPage() {
       await deleteSavingsGoal(goal.id)
       setSuccess('Savings goal and its internal contribution history were deleted.')
       if (historyGoal === goal.id) setHistoryGoal(null)
+      setSurplusVersion((value) => value + 1)
       await refresh()
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Unable to delete this goal.')
@@ -247,6 +252,17 @@ export function SavingsGoalsPage() {
             <GoalSummary label="Combined target" value={formatCurrency(targetTotal, currency)} icon={Target} />
             <GoalSummary label="Goals in progress" value={String(selectedGoals.length)} icon={ArrowUpRight} />
           </section>
+
+          {currency && (
+            <SurplusCard
+              currency={currency}
+              version={surplusVersion}
+              onAccepted={(message) => {
+                setSuccess(message)
+                void refresh()
+              }}
+            />
+          )}
 
           <section className="rounded-2xl border border-[#e7e9e4] bg-white p-5 sm:p-6">
             <header className="mb-4">

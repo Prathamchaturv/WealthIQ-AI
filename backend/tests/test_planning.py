@@ -86,7 +86,8 @@ def test_hybrid_categorization_and_manual_corrections_are_user_scoped(
         amount="480.00",
     )
     assert transaction["category_name"] == "Food & Dining"
-    assert transaction["categorization_source"] == "rule"
+    assert transaction["categorization_source"] == "dictionary"
+    assert "Swiggy" in transaction["categorization_reason"]
     assert Decimal(transaction["categorization_confidence"]) > Decimal("0.90")
 
     corrected = client.patch(
@@ -107,7 +108,8 @@ def test_hybrid_categorization_and_manual_corrections_are_user_scoped(
         occurred_at=datetime.now(timezone.utc) + timedelta(seconds=2),
     )
     assert learned["category_name"] == "Groceries"
-    assert learned["categorization_source"] == "model"
+    assert learned["categorization_source"] == "correction"
+    assert learned["needs_review"] is False
 
     client.post("/api/auth/logout", headers={"Origin": FRONTEND_ORIGIN})
     register(client, "category-other@example.com")

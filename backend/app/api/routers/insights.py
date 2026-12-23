@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user, require_trusted_origin
 from app.db.session import get_db
+from app.services.alerts import related_page
 from app.models import Notification, User
 from app.schemas.insights import (
     FinancialInsightResponse,
@@ -123,27 +124,6 @@ def mark_all_notifications_read(
 
 
 def _notification_response(notification: Notification) -> NotificationResponse:
-    event_key = notification.event_key or ""
-    if event_key.startswith(("bill-reminder:", "bill-overdue:")):
-        related_page = "bills"
-    elif event_key.startswith("goal-milestone:"):
-        related_page = "goals"
-    elif event_key.startswith("insight:"):
-        insight_id = event_key.removeprefix("insight:")
-        if insight_id.startswith("budget:"):
-            related_page = "budgets"
-        elif insight_id.startswith("bill:") or insight_id.startswith("subscription-review:"):
-            related_page = "bills"
-        elif insight_id.startswith(("cashflow-negative:", "bill-cashflow:")):
-            related_page = "forecasts"
-        elif insight_id.startswith("goal-pacing:"):
-            related_page = "goals"
-        elif insight_id.startswith("spending:"):
-            related_page = "transactions"
-        else:
-            related_page = "insights"
-    else:
-        related_page = "insights"
     return NotificationResponse(
         id=notification.id,
         title=notification.title,
@@ -151,5 +131,5 @@ def _notification_response(notification: Notification) -> NotificationResponse:
         notification_type=notification.notification_type,
         is_read=notification.is_read,
         created_at=notification.created_at,
-        related_page=related_page,
+        related_page=related_page(notification.event_key),
     )

@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    Integer,
     Numeric,
     String,
     Text,
@@ -51,6 +52,7 @@ class ProviderConnection(Base):
             "provider_id",
             unique=True,
             sqlite_where=text("status IN ('pending', 'active')"),
+            postgresql_where=text("status IN ('pending', 'active')"),
         ),
     )
 
@@ -67,6 +69,10 @@ class ProviderConnection(Base):
     )
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     disconnected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Provider-side identifiers, e.g. a Setu consent id, its last known status and approval URL.
+    external_reference: Mapped[str | None] = mapped_column(String(120))
+    external_status: Mapped[str | None] = mapped_column(String(20))
+    consent_url: Mapped[str | None] = mapped_column(String(500))
 
     user: Mapped["User"] = relationship(back_populates="provider_connections")
     accounts: Mapped[list["FinancialAccount"]] = relationship(
@@ -169,6 +175,13 @@ class Transaction(Base):
         CheckConstraint("amount >= 0", name="ck_transactions_amount_nonnegative"),
         CheckConstraint("direction IN ('income', 'expense')", name="ck_transactions_direction"),
         Index("ix_transactions_user_occurred_at", "user_id", "occurred_at"),
+        Index(
+            "ix_transactions_user_categorization_source",
+            "user_id",
+            "categorization_source",
+        ),
+        Index("ix_transactions_user_needs_review", "user_id", "needs_review"),
+        Index("ix_transactions_user_counterparty_key", "user_id", "counterparty_key"),
         Index("uq_transactions_user_fingerprint", "user_id", "fingerprint", unique=True),
         Index(
             "uq_transactions_user_account_provider_id",
@@ -203,6 +216,11 @@ class Transaction(Base):
         String(12), nullable=False, default="manual", server_default="legacy"
     )
     categorization_confidence: Mapped[Decimal | None] = mapped_column(Numeric(5, 4))
+    categorization_reason: Mapped[str | None] = mapped_column(String(200))
+    needs_review: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    counterparty_key: Mapped[str | None] = mapped_column(String(120))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now, server_default=func.now()
@@ -232,6 +250,9 @@ class Budget(Base):
         ),
         CheckConstraint("amount >= 0", name="ck_budgets_amount_nonnegative"),
         CheckConstraint("period_end > period_start", name="ck_budgets_period"),
+        CheckConstraint(
+            "limit_source IN ('manual', 'suggested')", name="ck_budgets_limit_source"
+        ),
         Index("ix_budgets_user_period", "user_id", "period_start", "period_end"),
         Index(
             "uq_budgets_user_category_month",
@@ -253,6 +274,11 @@ class Budget(Base):
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     period_start: Mapped[date] = mapped_column(Date, nullable=False)
     period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    # "manual" limits are never changed by suggestions unless the user applies one.
+    limit_source: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="manual", server_default="manual"
+    )
+    limit_reason: Mapped[str | None] = mapped_column(String(400))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now, server_default=func.now()
     )
@@ -391,8 +417,231 @@ class Notification(Base):
     notification_type: Mapped[str] = mapped_column(String(10), nullable=False, default="info")
     is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     event_key: Mapped[str | None] = mapped_column(String(180))
+    pushed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now, server_default=func.now()
     )
 
     user: Mapped["User"] = relationship(back_populates="notifications")
+
+
+class CounterpartyTag(Base):
+    """The user's answer to "Who is this person?" for one counterparty."""
+
+    __tablename__ = "counterparty_tags"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["user_id", "category_id"],
+            ["user_categories.user_id", "user_categories.id"],
+            ondelete="RESTRICT",
+            name="fk_counterparty_tags_user_category",
+        ),
+        CheckConstraint(
+            "relationship IN ('friend', 'family', 'landlord', 'maid', 'tutor', 'other')",
+            name="ck_counterparty_tags_relationship",
+        ),
+        UniqueConstraint("user_id", "counterparty_key", name="uq_counterparty_tags_user_key"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    counterparty_key: Mapped[str] = mapped_column(String(120), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    relation: Mapped[str] = mapped_column("relationship", String(20), nullable=False)
+    category_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=func.now(),
+    )
+
+    user: Mapped["User"] = relationship(back_populates="counterparty_tags")
+    category: Mapped[UserCategory | None] = relationship(
+        foreign_keys=[user_id, category_id], overlaps="user"
+    )
+
+
+class MerchantLLMCache(Base):
+    """Cached LLM category answers for unknown merchant names, per user."""
+
+    __tablename__ = "merchant_llm_cache"
+    __table_args__ = (
+        UniqueConstraint("user_id", "merchant_key", name="uq_merchant_llm_cache_user_key"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    merchant_key: Mapped[str] = mapped_column(String(120), nullable=False)
+    category_name: Mapped[str | None] = mapped_column(String(80))
+    model: Mapped[str] = mapped_column(String(60), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, server_default=func.now()
+    )
+
+    user: Mapped["User"] = relationship(back_populates="merchant_llm_cache")
+
+
+class CategorizationFeedback(Base):
+    """What the categorizer guessed and what the user chose, each time the user checks one.
+
+    These rows are the only source of measured accuracy on the user's real data.
+    """
+
+    __tablename__ = "categorization_feedback"
+    __table_args__ = (
+        CheckConstraint(
+            "context IN ('review', 'spot_check', 'edit')",
+            name="ck_categorization_feedback_context",
+        ),
+        Index("ix_categorization_feedback_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    transaction_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("transactions.id", ondelete="SET NULL"), index=True
+    )
+    context: Mapped[str] = mapped_column(String(12), nullable=False)
+    predicted_category: Mapped[str | None] = mapped_column(String(80))
+    predicted_source: Mapped[str] = mapped_column(String(12), nullable=False)
+    predicted_confidence: Mapped[Decimal | None] = mapped_column(Numeric(5, 4))
+    was_needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    chosen_category: Mapped[str] = mapped_column(String(80), nullable=False)
+    counterparty_key: Mapped[str | None] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, server_default=func.now()
+    )
+
+    user: Mapped["User"] = relationship(back_populates="categorization_feedback")
+
+
+class SurplusSuggestion(Base):
+    """A suggested split of surplus cash across savings goals, and what the user did with it.
+
+    Accepting records contributions in WealthIQ only; no money is moved.
+    """
+
+    __tablename__ = "surplus_suggestions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('suggested', 'accepted', 'dismissed', 'expired')",
+            name="ck_surplus_suggestions_status",
+        ),
+        CheckConstraint("surplus_amount >= 0", name="ck_surplus_suggestions_amount"),
+        Index("ix_surplus_suggestions_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    surplus_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="suggested")
+    explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, server_default=func.now()
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    user: Mapped["User"] = relationship(back_populates="surplus_suggestions")
+    items: Mapped[list["SurplusSuggestionItem"]] = relationship(
+        back_populates="suggestion",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="SurplusSuggestionItem.position",
+    )
+
+
+class SurplusSuggestionItem(Base):
+    __tablename__ = "surplus_suggestion_items"
+    __table_args__ = (
+        CheckConstraint("suggested_amount > 0", name="ck_surplus_items_suggested_positive"),
+        CheckConstraint(
+            "accepted_amount IS NULL OR accepted_amount >= 0",
+            name="ck_surplus_items_accepted_nonnegative",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    suggestion_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("surplus_suggestions.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    goal_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("savings_goals.id", ondelete="SET NULL"), index=True
+    )
+    goal_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    suggested_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    accepted_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    reason: Mapped[str] = mapped_column(String(300), nullable=False)
+    contribution_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("savings_contributions.id", ondelete="SET NULL")
+    )
+
+    suggestion: Mapped[SurplusSuggestion] = relationship(back_populates="items")
+
+
+class PushSubscription(Base):
+    """A browser Web Push subscription (one per browser/device)."""
+
+    __tablename__ = "push_subscriptions"
+    __table_args__ = (
+        UniqueConstraint("endpoint", name="uq_push_subscriptions_endpoint"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    endpoint: Mapped[str] = mapped_column(String(1000), nullable=False)
+    p256dh: Mapped[str] = mapped_column(String(200), nullable=False)
+    auth: Mapped[str] = mapped_column(String(100), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, server_default=func.now()
+    )
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failure_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+
+    user: Mapped["User"] = relationship(back_populates="push_subscriptions")
+
+
+class AlertPreference(Base):
+    """Which alert types the user wants, and whether to send them as browser push."""
+
+    __tablename__ = "alert_preferences"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    bill_reminders: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    shortfall_warnings: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    budget_overruns: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    goal_milestones: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    other_insights: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    push_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=func.now(),
+    )
+
+    user: Mapped["User"] = relationship(back_populates="alert_preference")

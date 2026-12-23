@@ -4,6 +4,7 @@ import {
   ArrowDownRight,
   ArrowRight,
   CalendarClock,
+  Coins,
   CreditCard,
   Lightbulb,
   RefreshCw,
@@ -29,6 +30,8 @@ const insightIcons = {
   savings_opportunity: ArrowDownRight,
   goal_pacing: Target,
   subscription_review: CreditCard,
+  money_leak: Coins,
+  subscription_price_increase: TrendingUp,
 }
 
 const insightLabels: Record<FinancialInsight['insight_type'], string> = {
@@ -39,6 +42,8 @@ const insightLabels: Record<FinancialInsight['insight_type'], string> = {
   savings_opportunity: 'Savings opportunity',
   goal_pacing: 'Goal progress',
   subscription_review: 'Subscription review',
+  money_leak: 'Money leak',
+  subscription_price_increase: 'Price increase',
 }
 
 const insightPage: Record<FinancialInsight['insight_type'], PageId> = {
@@ -49,6 +54,8 @@ const insightPage: Record<FinancialInsight['insight_type'], PageId> = {
   savings_opportunity: 'goals',
   goal_pacing: 'goals',
   subscription_review: 'bills',
+  money_leak: 'budgets',
+  subscription_price_increase: 'bills',
 }
 
 function InsightTile({
@@ -65,7 +72,7 @@ function InsightTile({
     low: 'border-[#dfeae2] bg-[#fbfdfb] text-[#47735a]',
   }[insight.severity]
   const evidence = Object.entries(insight.supporting_data)
-    .filter(([key]) => !['category', 'bill', 'goal', 'subscription'].includes(key))
+    .filter(([key]) => !['category', 'bill', 'goal', 'subscription', 'merchant'].includes(key))
     .slice(0, 3)
 
   return (

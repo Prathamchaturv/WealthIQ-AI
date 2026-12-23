@@ -3,8 +3,9 @@ from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 
 from sqlalchemy import and_, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
+from app.db.expressions import money_sum
 from app.models import (
     Budget,
     FinancialAccount,
@@ -20,6 +21,19 @@ from app.schemas.insights import (
     InsightType,
 )
 from app.services.forecasting import cash_flow_forecast
+from app.services.planning import _merchant_key
+
+# Money leaks: many small payments to one merchant in 30 days.
+LEAK_MIN_COUNT = 5
+LEAK_MAX_SINGLE_SHARE = Decimal("0.03")  # each payment is small next to the month's spending
+LEAK_MIN_TOTAL_SHARE = Decimal("0.03")  # but together they matter
+LEAK_LIMIT = 3
+NOT_LEAKS = frozenset({"Transfers", "Housing", "Investments", "Utilities", "Education", "Healthcare"})
+# Price rises: a stable recurring charge whose latest payment is higher.
+PRICE_STABLE_SPREAD = Decimal("1.05")
+PRICE_MIN_RISE = Decimal("1.03")
+PRICE_MAX_RISE = Decimal("2.5")
+PRICE_INTERVALS = {"month": (25, 35, 12), "quarter": (85, 100, 4), "year": (350, 380, 1)}
 
 ZERO = Decimal("0.00")
 CENT = Decimal("0.01")
@@ -119,7 +133,7 @@ def _expense_total(
     if category_id is not None:
         filters.append(Transaction.category_id == category_id)
     amount = db.scalar(
-        select(func.coalesce(func.sum(Transaction.amount), 0)).where(*filters)
+        select(money_sum(Transaction.amount)).where(*filters)
     )
     return _money(amount)
 
@@ -133,7 +147,7 @@ def _income_total(
     currency: str,
 ) -> Decimal:
     amount = db.scalar(
-        select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+        select(money_sum(Transaction.amount)).where(
             Transaction.user_id == user_id,
             Transaction.direction == "income",
             Transaction.currency == currency,
@@ -538,6 +552,9 @@ def generate_financial_insights(
             )
         )
 
+    insights.extend(_money_leaks(db, user_id=user_id, today=analysis_date))
+    insights.extend(_price_increases(db, user_id=user_id, today=analysis_date))
+
     return sorted(
         insights,
         key=lambda item: (
@@ -545,3 +562,158 @@ def generate_financial_insights(
             item.title.casefold(),
         ),
     )
+
+
+def _display_name(transactions: list[Transaction]) -> str:
+    latest = transactions[-1]
+    return (latest.merchant or latest.description).strip()[:60]
+
+
+def _money_leaks(db: Session, *, user_id: UUID, today: date) -> list[FinancialInsightResponse]:
+    """Small, frequent payments to one merchant that add up over a month."""
+    start = today - timedelta(days=29)
+    rows = list(
+        db.scalars(
+            select(Transaction)
+            .options(joinedload(Transaction.category))
+            .where(
+                Transaction.user_id == user_id,
+                Transaction.direction == "expense",
+                Transaction.occurred_at >= _at_midnight(start),
+                Transaction.occurred_at < _at_midnight(today + timedelta(days=1)),
+            )
+            .order_by(Transaction.occurred_at)
+        ).unique()
+    )
+    totals: dict[str, Decimal] = {}
+    groups: dict[tuple[str, str], list[Transaction]] = {}
+    for transaction in rows:
+        category = transaction.category.name if transaction.category else None
+        if category == "Transfers":
+            continue
+        totals[transaction.currency] = totals.get(transaction.currency, ZERO) + transaction.amount
+        if category in NOT_LEAKS or transaction.is_recurring:
+            continue
+        key = transaction.counterparty_key or _merchant_key(transaction)
+        if key:
+            groups.setdefault((transaction.currency, key), []).append(transaction)
+    found = []
+    for (currency, key), items in groups.items():
+        month_total = totals[currency]
+        amounts = sorted(item.amount for item in items)
+        typical = amounts[len(amounts) // 2]
+        total = sum(amounts, ZERO)
+        if (
+            len(items) < LEAK_MIN_COUNT
+            or month_total <= ZERO
+            or typical > month_total * LEAK_MAX_SINGLE_SHARE
+            or total < month_total * LEAK_MIN_TOTAL_SHARE
+        ):
+            continue
+        found.append((total, currency, key, items))
+    insights = []
+    for total, currency, key, items in sorted(found, key=lambda row: -row[0])[:LEAK_LIMIT]:
+        name = _display_name(items)
+        share = total / totals[currency] * 100
+        average = _money(total / len(items))
+        yearly = _money(total * 12)
+        insights.append(
+            _insight(
+                insight_id=f"money-leak:{currency}:{key[:60]}:{today:%Y-%m}",
+                title=f"Small payments to {name} add up",
+                description=(
+                    f"You paid {name} {len(items)} times in the last 30 days, about {currency} {average:,.2f} "
+                    f"each and {currency} {_money(total):,.2f} in total ({share:.0f}% of your spending). "
+                    f"At this pace that is about {currency} {yearly:,.2f} a year."
+                ),
+                insight_type="money_leak",
+                severity="medium" if share >= 8 else "low",
+                supporting_data={
+                    "merchant": name,
+                    "payments_last_30_days": len(items),
+                    "monthly_total": str(_money(total)),
+                    "average_payment": str(average),
+                    "share_of_spending_percent": str(share.quantize(Decimal("0.1"))),
+                    "yearly_at_this_pace": str(yearly),
+                },
+                suggested_action=(
+                    f"Decide on a monthly amount for {name}, or set a budget for its category, "
+                    "and check it on the Budgets page."
+                ),
+                today=today,
+                currency=currency,
+            )
+        )
+    return insights
+
+
+def _price_increases(db: Session, *, user_id: UUID, today: date) -> list[FinancialInsightResponse]:
+    """A recurring charge that was stable for at least two payments and then went up."""
+    start = today - timedelta(days=400)
+    rows = list(
+        db.scalars(
+            select(Transaction)
+            .where(
+                Transaction.user_id == user_id,
+                Transaction.direction == "expense",
+                Transaction.occurred_at >= _at_midnight(start),
+                Transaction.occurred_at < _at_midnight(today + timedelta(days=1)),
+            )
+            .order_by(Transaction.occurred_at)
+        )
+    )
+    groups: dict[tuple[str, str], list[Transaction]] = {}
+    for transaction in rows:
+        key = _merchant_key(transaction)
+        if key:
+            groups.setdefault((transaction.currency, key), []).append(transaction)
+    insights = []
+    for (currency, key), items in groups.items():
+        if len(items) < 3:
+            continue
+        dates = [item.occurred_at.date() for item in items]
+        intervals = sorted((b - a).days for a, b in zip(dates, dates[1:]))
+        interval = intervals[len(intervals) // 2]
+        period = next(
+            (name for name, (low, high, _) in PRICE_INTERVALS.items() if low <= interval <= high),
+            None,
+        )
+        if period is None or (today - dates[-1]).days > PRICE_INTERVALS[period][1] + 15:
+            continue
+        latest = items[-1].amount
+        earlier = sorted(item.amount for item in items[-7:-1])
+        if len(earlier) < 2 or earlier[0] <= ZERO or earlier[-1] / earlier[0] > PRICE_STABLE_SPREAD:
+            continue
+        before = earlier[len(earlier) // 2]
+        if not before * PRICE_MIN_RISE <= latest <= before * PRICE_MAX_RISE or latest - before < 1:
+            continue
+        rise = latest - before
+        yearly = _money(rise * PRICE_INTERVALS[period][2])
+        change = (rise / before * 100).quantize(Decimal("0.1"))
+        name = _display_name(items)
+        insights.append(
+            _insight(
+                insight_id=f"subscription-increase:{currency}:{key[:60]}:{dates[-1].isoformat()}",
+                title=f"{name} costs more than before",
+                description=(
+                    f"{name} went from {currency} {_money(before):,.2f} to {currency} {_money(latest):,.2f} "
+                    f"a {period} (+{change}%), on {dates[-1]:%d %b %Y}. That is about {currency} {yearly:,.2f} "
+                    "more a year."
+                ),
+                insight_type="subscription_price_increase",
+                severity="medium",
+                supporting_data={
+                    "merchant": name,
+                    "previous_amount": str(_money(before)),
+                    "new_amount": str(_money(latest)),
+                    "change_percent": str(change),
+                    "billing_period": period,
+                    "extra_per_year": str(yearly),
+                    "charged_on": dates[-1].isoformat(),
+                },
+                suggested_action="Check whether the new price is still worth it, or whether a cheaper plan exists.",
+                today=today,
+                currency=currency,
+            )
+        )
+    return insights

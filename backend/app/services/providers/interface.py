@@ -15,6 +15,9 @@ from app.services.csv_import import CSVDocument, CSVMapping
 class ProviderSessionRequest:
     content: bytes | None = None
     mapping: CSVMapping | None = None
+    # Account Aggregator consent: the customer's virtual user address and months of data.
+    vua: str | None = None
+    months: int = 6
 
 
 @dataclass

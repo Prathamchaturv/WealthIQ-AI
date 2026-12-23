@@ -45,6 +45,8 @@ class BudgetResponse(BaseModel):
     warning_level: Literal["normal", "approaching", "exceeded"]
     period_start: date
     period_end: date
+    limit_source: Literal["manual", "suggested"] = "manual"
+    limit_reason: str | None = None
 
 
 class RecurringBillCreate(BaseModel):
@@ -198,3 +200,101 @@ class SavingsGoalResponse(BaseModel):
     progress_percentage: Decimal
     contribution_count: int
     created_at: datetime
+
+
+class CommittedItemResponse(BaseModel):
+    name: str
+    kind: Literal["bill", "regular_payment", "goal"]
+    amount: Decimal
+    due_date: date | None
+
+
+class BudgetSuggestionItem(BaseModel):
+    category_id: UUID
+    category_name: str
+    kind: Literal["essential", "flexible"]
+    typical: Decimal
+    last_month: Decimal | None
+    suggested: Decimal
+    current_limit: Decimal | None
+    current_source: Literal["manual", "suggested"] | None
+    change: Decimal | None
+    manual_override: bool
+    reasons: list[str]
+
+
+class BudgetSuggestionsResponse(BaseModel):
+    currency: str
+    currencies: list[str]
+    month_start: date
+    available: bool
+    message: str | None
+    basis: str
+    expected_income: Decimal
+    income_note: str
+    committed: list[CommittedItemResponse]
+    committed_total: Decimal
+    room: Decimal
+    typical_total: Decimal
+    suggested_total: Decimal
+    shortfall: Decimal
+    summary: str
+    is_mostly_demo_data: bool
+    items: list[BudgetSuggestionItem]
+
+
+class BudgetSuggestionsApply(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    # None applies every suggestion except limits you set by hand. Listing a category
+    # applies its suggestion even over a manual limit.
+    category_ids: list[UUID] | None = Field(default=None, max_length=100)
+
+
+class BudgetSuggestionsApplyResponse(BaseModel):
+    applied: list[BudgetResponse]
+    skipped_manual: list[str]
+
+
+class SurplusLineResponse(BaseModel):
+    label: str
+    amount: Decimal
+
+
+class SurplusItemResponse(BaseModel):
+    id: UUID | None
+    goal_id: UUID | None
+    goal_name: str
+    suggested_amount: Decimal
+    accepted_amount: Decimal | None
+    reason: str
+
+
+class SurplusSuggestionResponse(BaseModel):
+    id: UUID | None
+    currency: str
+    surplus_amount: Decimal
+    status: Literal["none", "suggested", "accepted", "dismissed", "expired"]
+    explanation: str
+    lines: list[SurplusLineResponse]
+    items: list[SurplusItemResponse]
+    window_end: date | None
+    data_message: str | None
+    is_mostly_demo_data: bool
+    created_at: datetime | None
+    decided_at: datetime | None
+
+
+class SurplusAcceptItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: UUID
+    amount: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+
+
+class SurplusAccept(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Omit to accept every suggested amount as is.
+    items: list[SurplusAcceptItem] | None = Field(default=None, max_length=50)

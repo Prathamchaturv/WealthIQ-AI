@@ -25,3 +25,7 @@ dist/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Generated training data and private labelling sheets
+backend/data/generated/
+labelling_sheet*.csv

@@ -1,0 +1,5 @@
+# Optional: adds the Prophet method to the WealthIQ Twin forecast backtest.
+# Without it the backtest compares the baseline with a seasonal method.
+# Pulls in pandas, matplotlib and CmdStan (about 150 MB).
+-r requirements.txt
+prophet>=1.1,<2.0

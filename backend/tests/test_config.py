@@ -1,17 +1,17 @@
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import PROJECT_ROOT, Settings
+from app.core.config import Settings
 
 
-def test_settings_default_to_project_local_sqlite(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_settings_default_to_local_postgresql(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
     settings = Settings(
         _env_file=None,
         jwt_secret_key="test-only-secret-key-that-is-at-least-32-characters",
     )
 
-    assert settings.database_url == f"sqlite:///{(PROJECT_ROOT / 'wealthiq.db').as_posix()}"
+    assert settings.database_url == "postgresql+psycopg://wealthiq_app@localhost:5432/wealthiq"
 
 
 def test_settings_rejects_placeholder_jwt_secret_from_env_example() -> None:
@@ -29,3 +29,17 @@ def test_settings_rejects_wildcard_cors_origin_with_cookie_auth() -> None:
             jwt_secret_key="test-only-secret-key-that-is-at-least-32-characters",
             cors_origins=["http://*"],
         )
+
+
+def test_startup_migrations_are_enabled_by_default_and_can_be_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DATABASE_AUTO_MIGRATE", raising=False)
+    secret = "test-only-secret-key-that-is-at-least-32-characters"
+    assert Settings(_env_file=None, jwt_secret_key=secret).database_auto_migrate is True
+    assert (
+        Settings(
+            _env_file=None, jwt_secret_key=secret, database_auto_migrate=False
+        ).database_auto_migrate
+        is False
+    )

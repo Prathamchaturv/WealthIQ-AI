@@ -18,6 +18,7 @@ import {
   getAccounts,
   getDemoDataStatus,
   loadDemoData,
+  type DemoScenario,
   updateAccount,
   type AccountPayload,
   type AccountType,
@@ -198,17 +199,22 @@ export function AccountsPage() {
     }
   }
 
-  async function addDemoData() {
-    if (!window.confirm('Load a complete synthetic demo workspace into this empty account?')) {
+  async function addDemoData(scenario: DemoScenario) {
+    const question =
+      scenario === 'freelancer'
+        ? 'Load the freelancer demo story (generated data) into this empty account?'
+        : 'Load a complete synthetic demo workspace into this empty account?'
+    if (!window.confirm(question)) {
       return
     }
     setBusy(true)
     setError(null)
     setSuccess(null)
     try {
-      const result = await loadDemoData()
+      const result = await loadDemoData(scenario)
+      const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`
       setSuccess(
-        `Loaded the demo workspace: ${result.account_count} accounts, ${result.transaction_count} transactions, ${result.budget_count} budgets, ${result.bill_count} bills, ${result.goal_count} savings goal, and ${result.notification_count} notifications.`,
+        `Loaded ${scenario === 'freelancer' ? 'the freelancer demo story' : 'the demo workspace'} (generated data): ${count(result.account_count, 'account')}, ${count(result.transaction_count, 'transaction')}, ${count(result.budget_count, 'budget')}, ${count(result.bill_count, 'bill')}, ${count(result.goal_count, 'savings goal')} and ${count(result.notification_count, 'notification')}.`,
       )
       await refresh()
     } catch (requestError) {
@@ -272,17 +278,29 @@ export function AccountsPage() {
 
       {demoStatus?.eligible && !demoStatus.demo_data_loaded && (
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e4e9e2] bg-[#f7f9f6] px-4 py-3">
-          <p className="text-xs leading-5 text-slate-600">
-            Explore a populated dashboard with synthetic transactions, budgets, bills, savings goals and insights. This only changes your empty workspace.
+          <p className="max-w-2xl text-xs leading-5 text-slate-600">
+            Explore with generated demo data (not real transactions). The freelancer story has irregular client
+            payments and a large insurance premium due in about three weeks; the salaried workspace is a steady
+            monthly salary. This only changes your empty workspace.
           </p>
-          <button
-            type="button"
-            onClick={() => void addDemoData()}
-            disabled={busy}
-            className="rounded-lg border border-[#d9e3da] bg-white px-3 py-2 text-[11px] font-semibold text-[#477258] hover:bg-[#f1f6f1] disabled:opacity-60"
-          >
-            Load demo workspace
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void addDemoData('freelancer')}
+              disabled={busy}
+              className="rounded-lg bg-[#16734f] px-3 py-2 text-[11px] font-semibold text-white hover:bg-[#105d3f] disabled:opacity-60"
+            >
+              Load freelancer story
+            </button>
+            <button
+              type="button"
+              onClick={() => void addDemoData('default')}
+              disabled={busy}
+              className="rounded-lg border border-[#d9e3da] bg-white px-3 py-2 text-[11px] font-semibold text-[#477258] hover:bg-[#f1f6f1] disabled:opacity-60"
+            >
+              Load salaried workspace
+            </button>
+          </div>
         </div>
       )}
 

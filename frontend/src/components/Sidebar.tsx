@@ -4,11 +4,14 @@ import {
   CalendarDays,
   ChartNoAxesCombined,
   CircleDollarSign,
+  ClipboardCheck,
   CreditCard,
+  Gauge,
   Home,
   Lightbulb,
   Link2,
   Settings,
+  Sparkles,
   Target,
   WalletCards,
   X,
@@ -25,11 +28,14 @@ type NavItem = {
 const navigation: NavItem[] = [
   { id: 'overview', label: 'Overview', icon: Home },
   { id: 'transactions', label: 'Transactions', icon: CreditCard },
+  { id: 'review', label: 'Review Queue', icon: ClipboardCheck },
+  { id: 'accuracy', label: 'AI Accuracy', icon: Gauge },
   { id: 'accounts', label: 'Accounts', icon: WalletCards },
   { id: 'connect', label: 'Connect Account', icon: Link2 },
   { id: 'budgets', label: 'Budgets', icon: BarChart3 },
   { id: 'bills', label: 'Bills & Subscriptions', icon: CalendarDays },
   { id: 'forecasts', label: 'Forecasts', icon: ChartNoAxesCombined },
+  { id: 'twin', label: 'WealthIQ Twin', icon: Sparkles },
   { id: 'goals', label: 'Savings Goals', icon: Target },
   { id: 'insights', label: 'AI Insights', icon: Lightbulb },
 ]
@@ -38,6 +44,7 @@ type SidebarProps = {
   activePage: PageId
   onNavigate: (page: PageId) => void
   demoMode: boolean
+  reviewCount?: number
   mobile?: boolean
   onClose?: () => void
 }
@@ -46,6 +53,7 @@ export function Sidebar({
   activePage,
   onNavigate,
   demoMode,
+  reviewCount = 0,
   mobile = false,
   onClose,
 }: SidebarProps) {
@@ -96,6 +104,7 @@ export function Sidebar({
             <NavButton
               key={item.id}
               item={item}
+              badge={item.id === 'review' ? reviewCount : 0}
               active={activePage === item.id}
               onClick={() => {
                 onNavigate(item.id)
@@ -149,9 +158,11 @@ function NavButton({
   item,
   active,
   onClick,
+  badge = 0,
 }: {
   item: NavItem
   active: boolean
+  badge?: number
   onClick: () => void
 }) {
   const Icon = item.icon
@@ -174,7 +185,15 @@ function NavButton({
         aria-hidden="true"
       />
       {item.label}
-      {active && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-[#16845b]" />}
+      {badge > 0 && (
+        <span
+          className="ml-auto rounded-full bg-[#faf2e5] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#a87330]"
+          aria-label={`${badge} waiting for review`}
+        >
+          {badge > 99 ? '99+' : badge}
+        </span>
+      )}
+      {active && <span className={`${badge > 0 ? 'ml-1.5' : 'ml-auto'} h-1.5 w-1.5 rounded-full bg-[#16845b]`} />}
     </button>
   )
 }

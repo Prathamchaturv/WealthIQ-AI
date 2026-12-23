@@ -34,6 +34,23 @@ export type FinanceCategory = {
   color: string | null
 }
 
+export type CategorizationSource =
+  | 'manual'
+  | 'correction'
+  | 'person_tag'
+  | 'dictionary'
+  | 'keyword'
+  | 'local_shop'
+  | 'person_rule'
+  | 'model'
+  | 'llm'
+  | 'fallback'
+  | 'rule'
+  | 'legacy'
+  | 'demo'
+
+export type Relationship = 'friend' | 'family' | 'landlord' | 'maid' | 'tutor' | 'other'
+
 export type FinanceTransaction = {
   id: string
   account_id: string
@@ -48,8 +65,11 @@ export type FinanceTransaction = {
   notes: string | null
   source: string
   is_recurring: boolean
-  categorization_source: 'rule' | 'model' | 'manual' | 'fallback' | 'legacy' | 'demo'
+  categorization_source: CategorizationSource
   categorization_confidence: string | null
+  categorization_reason: string | null
+  needs_review: boolean
+  counterparty_key: string | null
   occurred_at: string
   created_at: string
 }
@@ -156,6 +176,8 @@ export type FinancialInsight = {
     | 'savings_opportunity'
     | 'goal_pacing'
     | 'subscription_review'
+    | 'money_leak'
+    | 'subscription_price_increase'
   severity: 'low' | 'medium' | 'high'
   supporting_data: Record<string, string | number>
   suggested_action: string
@@ -170,7 +192,7 @@ export type FinanceNotification = {
   notification_type: 'info' | 'warning' | 'success'
   is_read: boolean
   created_at: string
-  related_page: 'transactions' | 'budgets' | 'bills' | 'forecasts' | 'goals' | 'insights' | null
+  related_page: 'transactions' | 'budgets' | 'bills' | 'forecasts' | 'goals' | 'insights' | 'twin' | null
 }
 
 export type NotificationList = {
@@ -185,6 +207,8 @@ export type ProviderCatalogItem = {
   available: boolean
   bank_connection: boolean
   description: string
+  data_label?: string | null
+  missing_settings?: string[]
 }
 
 export type ProviderCatalog = {
@@ -203,6 +227,9 @@ export type ProviderConnection = {
   last_synced_at: string | null
   disconnected_at: string | null
   account_count: number
+  external_status?: string | null
+  consent_url?: string | null
+  data_label?: string | null
 }
 
 export type ProviderSyncResult = {
@@ -223,6 +250,8 @@ export type FinanceBudget = {
   warning_level: 'normal' | 'approaching' | 'exceeded'
   period_start: string
   period_end: string
+  limit_source: 'manual' | 'suggested'
+  limit_reason: string | null
 }
 
 export type BudgetPayload = {
@@ -423,6 +452,7 @@ export type TransactionFilters = {
   sort_order?: 'asc' | 'desc'
   page?: number
   page_size?: number
+  needs_review?: boolean
 }
 
 export async function getAccounts(): Promise<FinanceAccount[]> {
@@ -471,13 +501,159 @@ export async function predictCategory(payload: {
   merchant: string | null
   description: string
   direction: Direction
-}): Promise<{
+}): Promise<CategorizationSuggestion> {
+  return request('/api/categorization/predict', { method: 'POST', body: payload })
+}
+
+export type CategorizationSuggestion = {
   category_name: string
   category_type: CategoryType
   confidence: string
-  source: 'rule' | 'model' | 'fallback'
+  source: CategorizationSource
+  reason: string
+  needs_review: boolean
+  counterparty_key: string | null
+  counterparty_name: string | null
+  is_person: boolean
+}
+
+export type CategoryChoice = {
+  category_id: string | null
+  category_name: string
+  confidence: string
+}
+
+export type ReviewItem = {
+  transaction: FinanceTransaction
+  counterparty_name: string | null
+  is_person: boolean
+  group_size: number
+  alternatives: CategoryChoice[]
+}
+
+export type CheckContext = 'review' | 'spot_check'
+
+export type ReviewQueue = {
+  total: number
+  group_total: number
+  threshold: string
+  items: ReviewItem[]
+}
+
+export type PersonTag = {
+  id: string
+  counterparty_key: string
+  display_name: string
+  relationship: Relationship
+  category_id: string | null
+  category_name: string | null
+  created_at: string
+}
+
+export type PersonSuggestion = {
+  counterparty_key: string
+  display_name: string
+  transaction_count: number
+  last_seen: string
+}
+
+export async function getReviewQueue(limit = 50, offset = 0): Promise<ReviewQueue> {
+  return request(`/api/categorization/review?limit=${limit}&offset=${offset}`)
+}
+
+export async function resolveReview(
+  transactionId: string,
+  payload: { category_id: string; remember: boolean; context?: CheckContext },
+): Promise<{ transaction: FinanceTransaction; also_updated: number }> {
+  return request(`/api/categorization/review/${encodeURIComponent(transactionId)}/resolve`, {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+export async function acceptGuesses(payload: {
+  transaction_ids: string[]
+  remember: boolean
+  context?: CheckContext
+}): Promise<{ accepted: number; skipped: number; also_updated: number }> {
+  return request('/api/categorization/review/accept', { method: 'POST', body: payload })
+}
+
+export async function getSpotCheck(size = 10): Promise<{
+  items: ReviewItem[]
+  already_checked: number
 }> {
-  return request('/api/categorization/predict', { method: 'POST', body: payload })
+  return request(`/api/categorization/spot-check?size=${size}`)
+}
+
+export type AgreementRate = {
+  checked: number
+  agreed: number
+  rate: number | null
+  interval_low: number | null
+  interval_high: number | null
+  low_sample: boolean
+}
+
+export type BenchmarkSegment = {
+  rows: number | null
+  accuracy: number | null
+  auto_categorized_share: number | null
+  review_share: number | null
+  accuracy_when_auto: number | null
+  old_method_accuracy: number | null
+}
+
+export type BenchmarkSummary = {
+  generated_at: string | null
+  threshold: string | null
+  warning: string | null
+  segments: Record<string, BenchmarkSegment>
+}
+
+export type AccuracyReport = {
+  checks_total: number
+  checks_on_generated_data: number
+  coverage: {
+    total_transactions: number
+    predicted: number
+    manual: number
+    other: number
+    needs_review: number
+    auto_categorized: number
+    by_source: { source: CategorizationSource; count: number }[]
+  }
+  spot_check: AgreementRate
+  review: AgreementRate
+  edits: AgreementRate
+  by_source: (AgreementRate & { source: CategorizationSource })[]
+  by_confidence: (AgreementRate & { band: string })[]
+  confusions: { predicted: string; chosen: string; count: number }[]
+  benchmarks: { generated: BenchmarkSummary | null; real: BenchmarkSummary | null }
+}
+
+export async function getAccuracy(): Promise<AccuracyReport> {
+  return request('/api/categorization/accuracy')
+}
+
+export async function getPeople(): Promise<{
+  tagged: PersonTag[]
+  suggestions: PersonSuggestion[]
+}> {
+  return request('/api/people')
+}
+
+export async function tagPerson(payload: {
+  counterparty_key: string
+  display_name?: string | null
+  relationship: Relationship
+  category_id?: string | null
+}): Promise<{ tag: PersonTag; updated_count: number }> {
+  return request('/api/people/tags', { method: 'POST', body: payload })
+}
+
+export async function deletePersonTag(id: string): Promise<void> {
+  return request(`/api/people/tags/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
 export async function getTransactions(
@@ -733,7 +909,9 @@ export async function getDemoDataStatus(): Promise<{
   return request('/api/demo-data/status')
 }
 
-export async function loadDemoData(): Promise<{
+export type DemoScenario = 'default' | 'freelancer'
+
+export async function loadDemoData(scenario: DemoScenario = 'default'): Promise<{
   account_count: number
   transaction_count: number
   budget_count: number
@@ -741,5 +919,283 @@ export async function loadDemoData(): Promise<{
   goal_count: number
   notification_count: number
 }> {
-  return request('/api/demo-data', { method: 'POST', body: {} })
+  return request(`/api/demo-data?scenario=${scenario}`, { method: 'POST', body: {} })
+}
+
+// ---- WealthIQ Twin ----
+
+export type TwinDataStatus = {
+  quality: 'none' | 'too_little' | 'thin' | 'limited' | 'adequate'
+  history_days: number
+  transaction_count: number
+  message: string | null
+  is_mostly_demo_data: boolean
+}
+
+export type BalancePercentiles = { low: string; median: string; high: string }
+
+export type TwinSimulation = {
+  currency: string
+  available_currencies: string[]
+  data: TwinDataStatus
+  starting_balance: string
+  horizon_months: number
+  summary: string
+  shortfall_probability: number | null
+  earliest_risk_date: string | null
+  daily: (BalancePercentiles & { date: string })[]
+  monthly: {
+    month: string
+    label: string
+    end_balance: BalancePercentiles
+    lowest_balance: BalancePercentiles
+    shortfall_probability: number
+    median_income: string
+    median_spending: string
+    fixed_outflows: string
+  }[]
+  drivers: {
+    kind: 'deficit' | 'irregular_income' | 'bill' | 'category' | 'goals'
+    label: string
+    detail: string
+    amount: string
+  }[]
+  upcoming_fixed_events: { date: string; label: string; kind: 'bill' | 'goal'; amount: string }[]
+  assumptions: {
+    paths: number
+    seed: number
+    regular_income: TwinStream[]
+    regular_payments: TwinStream[]
+    recurring_bills: number
+    bill_payments_removed_from_history: number
+    goal_contributions_per_month: string
+    transfers_excluded: number
+    notes: string[]
+  } | null
+}
+
+export type TwinStream = { name: string; day_of_month: number; typical_amount: string; next_date: string }
+
+export type AffordAnswer = {
+  currency: string
+  item_name: string
+  amount: string
+  purchase_date: string
+  verdict: 'yes' | 'wait' | 'no' | 'unknown'
+  headline: string
+  explanation: string[]
+  shortfall_probability: number | null
+  shortfall_probability_without: number | null
+  risk_limit: number
+  risk_window_days: number
+  earliest_safe_date: string | null
+  installments: { months: number; monthly_amount: string; shortfall_probability: number; within_risk_limit: boolean }[]
+  goal_effects: {
+    goal_id: string
+    name: string
+    date_before: string | null
+    date_after: string | null
+    delay_months: number
+    monthly_contribution: string
+  }[]
+  goal_note: string | null
+  before_after: { date: string; without: string; with_purchase: string }[]
+  data: TwinDataStatus
+}
+
+export type SafeToSpend = {
+  currency: string
+  amount: string | null
+  next_income_date: string | null
+  next_income_source: string | null
+  window_days: number
+  risk_limit: number
+  shortfall_probability_without: number | null
+  explanation: string
+  data: TwinDataStatus
+}
+
+export type TwinBacktest = {
+  currency: string
+  data: TwinDataStatus
+  windows: number
+  window_days: number
+  enough_data: boolean
+  message: string
+  best_method: string | null
+  methods: {
+    key: 'baseline' | 'seasonal' | 'prophet'
+    label: string
+    description: string
+    available: boolean
+    unavailable_reason: string | null
+    net_30d_mae: string | null
+    balance_path_mae: string | null
+    scaled_net_error: number | null
+    windows: number
+  }[]
+}
+
+function currencyQuery(currency?: string, prefix = '?'): string {
+  return currency ? `${prefix}currency=${encodeURIComponent(currency)}` : ''
+}
+
+export async function getTwinSimulation(months = 12, currency?: string): Promise<TwinSimulation> {
+  return request(`/api/twin/simulation?months=${months}${currencyQuery(currency, '&')}`)
+}
+
+export async function askAfford(payload: {
+  item_name: string
+  amount: string
+  date?: string | null
+  currency?: string
+}): Promise<AffordAnswer> {
+  return request('/api/twin/afford', { method: 'POST', body: payload })
+}
+
+export async function getSafeToSpend(currency?: string): Promise<SafeToSpend> {
+  return request(`/api/twin/safe-to-spend${currencyQuery(currency)}`)
+}
+
+export async function getTwinBacktest(currency?: string): Promise<TwinBacktest> {
+  return request(`/api/twin/backtest${currencyQuery(currency)}`)
+}
+
+// --- Phase 5: suggested budget limits, surplus to goals, alerts, Setu sandbox ---
+
+export type BudgetSuggestionItem = {
+  category_id: string
+  category_name: string
+  kind: 'essential' | 'flexible'
+  typical: string
+  last_month: string | null
+  suggested: string
+  current_limit: string | null
+  current_source: 'manual' | 'suggested' | null
+  change: string | null
+  manual_override: boolean
+  reasons: string[]
+}
+
+export type BudgetSuggestions = {
+  currency: string
+  currencies: string[]
+  month_start: string
+  available: boolean
+  message: string | null
+  basis: string
+  expected_income: string
+  income_note: string
+  committed: { name: string; kind: 'bill' | 'regular_payment' | 'goal'; amount: string; due_date: string | null }[]
+  committed_total: string
+  room: string
+  typical_total: string
+  suggested_total: string
+  shortfall: string
+  summary: string
+  is_mostly_demo_data: boolean
+  items: BudgetSuggestionItem[]
+}
+
+export async function getBudgetSuggestions(currency?: string): Promise<BudgetSuggestions> {
+  return request(`/api/budgets/suggestions${currencyQuery(currency)}`)
+}
+
+export async function applyBudgetSuggestions(payload: {
+  currency: string
+  category_ids?: string[]
+}): Promise<{ applied: FinanceBudget[]; skipped_manual: string[] }> {
+  return request('/api/budgets/suggestions/apply', { method: 'POST', body: payload })
+}
+
+export type SurplusSuggestion = {
+  id: string | null
+  currency: string
+  surplus_amount: string
+  status: 'none' | 'suggested' | 'accepted' | 'dismissed' | 'expired'
+  explanation: string
+  lines: { label: string; amount: string }[]
+  items: {
+    id: string | null
+    goal_id: string | null
+    goal_name: string
+    suggested_amount: string
+    accepted_amount: string | null
+    reason: string
+  }[]
+  window_end: string | null
+  data_message: string | null
+  is_mostly_demo_data: boolean
+  created_at: string | null
+  decided_at: string | null
+}
+
+export async function suggestSurplus(currency?: string): Promise<SurplusSuggestion> {
+  return request(`/api/surplus/suggestions${currencyQuery(currency)}`, { method: 'POST', body: {} })
+}
+
+export async function getSurplusHistory(): Promise<SurplusSuggestion[]> {
+  return request('/api/surplus/suggestions')
+}
+
+export async function acceptSurplus(
+  id: string,
+  items?: { item_id: string; amount: string }[],
+): Promise<SurplusSuggestion> {
+  return request(`/api/surplus/suggestions/${encodeURIComponent(id)}/accept`, {
+    method: 'POST',
+    body: items ? { items } : {},
+  })
+}
+
+export async function dismissSurplus(id: string): Promise<SurplusSuggestion> {
+  return request(`/api/surplus/suggestions/${encodeURIComponent(id)}/dismiss`, { method: 'POST', body: {} })
+}
+
+export type AlertPreferences = {
+  bill_reminders: boolean
+  shortfall_warnings: boolean
+  budget_overruns: boolean
+  goal_milestones: boolean
+  other_insights: boolean
+  push_enabled: boolean
+}
+
+export type PushConfig = {
+  available: boolean
+  public_key: string | null
+  subscriptions: number
+  message: string
+}
+
+export async function getAlertPreferences(): Promise<AlertPreferences> {
+  return request('/api/alerts/preferences')
+}
+
+export async function updateAlertPreferences(changes: Partial<AlertPreferences>): Promise<AlertPreferences> {
+  return request('/api/alerts/preferences', { method: 'PATCH', body: changes })
+}
+
+export async function getPushConfig(): Promise<PushConfig> {
+  return request('/api/alerts/push/config')
+}
+
+export async function subscribePush(subscription: PushSubscriptionJSON): Promise<PushConfig> {
+  return request('/api/alerts/push/subscribe', { method: 'POST', body: subscription })
+}
+
+export async function unsubscribePush(endpoint: string): Promise<PushConfig> {
+  return request('/api/alerts/push/unsubscribe', { method: 'POST', body: { endpoint } })
+}
+
+export async function sendTestPush(): Promise<{ created: number; pushed: number }> {
+  return request('/api/alerts/push/test', { method: 'POST', body: {} })
+}
+
+export async function checkAlertsNow(): Promise<{ created: number; pushed: number }> {
+  return request('/api/alerts/check', { method: 'POST', body: {} })
+}
+
+export async function createSetuConsent(payload: { vua: string; months?: number }): Promise<ProviderConnection> {
+  return request('/api/providers/setu/consents', { method: 'POST', body: payload })
 }

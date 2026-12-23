@@ -36,6 +36,7 @@ import {
   type TransactionPayload,
   type TransactionPageResponse,
 } from '../lib/finance'
+import { categorizationLabel, confidencePercent } from '../lib/categorization'
 import { formatCurrency } from '../lib/format'
 import { PageHeader } from './PageHeader'
 
@@ -66,6 +67,7 @@ export function TransactionsPage({
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
   const [direction, setDirection] = useState<Direction | ''>('')
+  const [reviewFilter, setReviewFilter] = useState<'' | 'review' | 'confident'>('')
   const [accountFilter, setAccountFilter] = useState('')
   const [currencyFilter, setCurrencyFilter] = useState('INR')
   const [categoryFilter, setCategoryFilter] = useState('')
@@ -111,6 +113,7 @@ export function TransactionsPage({
       currency: currencyFilter || undefined,
       category_id: categoryFilter || undefined,
       direction: direction || undefined,
+      needs_review: reviewFilter === '' ? undefined : reviewFilter === 'review',
       date_from: dateFrom || undefined,
       date_to: dateTo || undefined,
       sort_by: sortBy,
@@ -118,7 +121,7 @@ export function TransactionsPage({
       page,
       page_size: pageSize,
     }),
-    [accountFilter, categoryFilter, currencyFilter, dateFrom, dateTo, direction, page, query, sortBy, sortOrder],
+    [accountFilter, categoryFilter, currencyFilter, dateFrom, dateTo, direction, page, query, reviewFilter, sortBy, sortOrder],
   )
 
   const refresh = useCallback(async () => {
@@ -495,6 +498,11 @@ export function TransactionsPage({
             <option value="income">Money in</option>
             <option value="expense">Money out</option>
           </FilterSelect>
+          <FilterSelect label="Review" value={reviewFilter} onChange={(value) => { setReviewFilter(value as '' | 'review' | 'confident'); setPage(1) }}>
+            <option value="">All</option>
+            <option value="review">Needs review</option>
+            <option value="confident">Reviewed or confident</option>
+          </FilterSelect>
           <label className="flex items-center gap-2 rounded-lg border border-[#e7e9e4] bg-white px-2.5 py-1.5">
             <span className="shrink-0 text-[10px] text-slate-400">From</span>
             <input type="date" value={dateFrom} onChange={(event) => { setDateFrom(event.target.value); setPage(1) }} className="min-w-0 w-full bg-transparent text-[11px] outline-none" />
@@ -529,6 +537,7 @@ export function TransactionsPage({
             onAction={total > 0 ? () => {
               onQueryChange('')
               setDirection('')
+              setReviewFilter('')
               setAccountFilter('')
               setCategoryFilter('')
               setDateFrom('')
@@ -751,19 +760,16 @@ export function TransactionsPage({
             <DetailLine label="Category" value={detail.category_name ?? 'Uncategorized'} />
             <DetailLine
               label="Categorization"
-              value={
-                detail.categorization_source === 'demo'
-                  ? 'Demo category'
-                  : detail.categorization_source === 'manual'
-                  ? 'Manually selected'
-                  : detail.categorization_confidence
-                    ? `${detail.categorization_source === 'rule' ? 'Merchant rule' : 'Classifier'} · ${Math.round(Number(detail.categorization_confidence) * 100)}% confidence`
-                    : 'Fallback · review category'
-              }
+              value={`${categorizationLabel(detail.categorization_source)}${
+                detail.categorization_source !== 'manual' && confidencePercent(detail.categorization_confidence) !== null
+                  ? ` · ${confidencePercent(detail.categorization_confidence)}% confidence`
+                  : ''
+              }${detail.needs_review ? ' · Needs review' : ''}`}
             />
+            {detail.categorization_reason && <DetailLine label="Why" value={detail.categorization_reason} />}
             <DetailLine label="Merchant" value={detail.merchant ?? 'Not specified'} />
             <DetailLine label="Date" value={new Date(detail.occurred_at).toLocaleString('en-IN')} />
-            <DetailLine label="Source" value={detail.source === 'csv' ? 'CSV import' : detail.source === 'demo' ? 'Demo data' : 'Manual'} />
+            <DetailLine label="Source" value={detail.source === 'csv' ? 'CSV import' : detail.source === 'demo' || detail.source === 'demo_seed' ? 'Demo data' : detail.source === 'setu_sandbox' ? 'Sandbox mock data (Setu AA)' : 'Manual'} />
             <DetailLine label="Recurring" value={detail.is_recurring ? 'Yes' : 'No'} />
             {detail.notes && <DetailLine label="Notes" value={detail.notes} />}
           </div>
@@ -809,11 +815,7 @@ function TransactionRows({
                 <td className="px-2 py-3 text-[11px] text-slate-500">
                   <p>{transaction.account_name}</p>
                   <p className="mt-1">{transaction.category_name ?? 'Uncategorized'}</p>
-                  {transaction.categorization_source !== 'manual' && transaction.categorization_confidence && (
-                    <p className="mt-1 text-[10px] text-slate-400">
-                      {transaction.categorization_source === 'rule' ? 'Merchant rule' : 'ML estimate'} · {Math.round(Number(transaction.categorization_confidence) * 100)}%
-                    </p>
-                  )}
+                  <CategorizationNote transaction={transaction} />
                 </td>
                 <td className="px-2 py-3 text-[11px] text-slate-500">{new Date(transaction.occurred_at).toLocaleDateString('en-IN')}</td>
                 <td className={`px-2 py-3 text-right text-xs font-semibold ${transaction.direction === 'income' ? 'text-[#16845b]' : 'text-[#c76559]'}`}>
@@ -837,11 +839,7 @@ function TransactionRows({
               <button type="button" onClick={() => onView(transaction)} className="min-w-0 text-left">
                 <span className="block truncate text-xs font-semibold text-[#273831]">{transaction.description}</span>
                 <span className="mt-1 block truncate text-[10px] text-slate-400">{transaction.account_name} · {transaction.category_name ?? 'Uncategorized'}</span>
-                {transaction.categorization_source !== 'manual' && transaction.categorization_confidence && (
-                  <span className="mt-0.5 block text-[10px] text-slate-400">
-                    Suggested · {Math.round(Number(transaction.categorization_confidence) * 100)}%
-                  </span>
-                )}
+                <CategorizationNote transaction={transaction} compact />
                 <span className="mt-1 block text-[10px] text-slate-400">{new Date(transaction.occurred_at).toLocaleDateString('en-IN')}</span>
               </button>
               <div className="shrink-0 text-right">
@@ -858,6 +856,30 @@ function TransactionRows({
         ))}
       </ul>
     </>
+  )
+}
+
+function CategorizationNote({
+  transaction,
+  compact = false,
+}: {
+  transaction: FinanceTransaction
+  compact?: boolean
+}) {
+  const percent = confidencePercent(transaction.categorization_confidence)
+  return (
+    <span className="mt-1 block text-[10px] text-slate-400" title={transaction.categorization_reason ?? undefined}>
+      {transaction.needs_review && (
+        <span className="mr-1.5 inline-block rounded-full bg-[#faf2e5] px-2 py-0.5 font-medium text-[#a87330]">
+          Needs review
+        </span>
+      )}
+      {categorizationLabel(transaction.categorization_source)}
+      {transaction.categorization_source !== 'manual' && percent !== null && ` · ${percent}%`}
+      {!compact && transaction.categorization_reason && transaction.categorization_source !== 'manual' && (
+        <span className="mt-0.5 block max-w-64 truncate">{transaction.categorization_reason}</span>
+      )}
+    </span>
   )
 }
 
